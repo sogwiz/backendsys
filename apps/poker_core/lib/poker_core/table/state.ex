@@ -51,7 +51,8 @@ defmodule PokerCore.Table.State do
           min_raise: non_neg_integer(),
           applied_actions: MapSet.t(),
           pots: [PokerCore.Pot.SidePot.pot()],
-          results: map() | nil
+          results: map() | nil,
+          version: non_neg_integer()
         }
 
   defstruct table_id: nil,
@@ -68,7 +69,11 @@ defmodule PokerCore.Table.State do
             min_raise: 0,
             applied_actions: MapSet.new(),
             pots: [],
-            results: nil
+            results: nil,
+            # Monotonic per-table stream version: the domain-level sequence number
+            # stamped onto every produced event (U4). Parallels the Kafka offset the
+            # producer assigns; survives in snapshots for replay (U6).
+            version: 0
 
   @doc "Create a fresh table with the given id and (optional) config overrides."
   @spec new(any(), map()) :: t()
