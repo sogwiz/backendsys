@@ -1,11 +1,20 @@
 ---
 title: "feat: Arya Poker scale architecture (2k → 20k+ concurrent users)"
 type: feat
-status: active
+status: superseded
 date: 2026-06-15
 origin: docs/brainstorms/2026-06-14-arya-poker-scale-architecture-requirements.md
+superseded_by: docs/plans/2026-06-18-001-feat-arya-orleans-logic-tier-plan.md
 depth: deep
 ---
+
+> **⚠️ SUPERSEDED (2026-06-18).** The project pivoted from Elixir/OTP to a
+> **Node/Socket.IO edge (`edge/`) + Kafka + C#/.NET + Orleans** logic tier (arya's frontend
+> uses Socket.IO). This plan's Elixir runtime decisions and Implementation Units no longer
+> apply. The active plan is
+> [`docs/plans/2026-06-18-001-feat-arya-orleans-logic-tier-plan.md`](2026-06-18-001-feat-arya-orleans-logic-tier-plan.md).
+> Kept for its money model, success criteria, and side-pot/recovery reasoning, which the new
+> plan carries forward.
 
 # feat: Arya Poker Production Runtime (Scale to 20k → 50k Concurrent Users)
 
