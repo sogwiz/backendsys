@@ -1,79 +1,127 @@
-# Arya Poker — Production Runtime
+# arya poker — backend
 
-Greenfield Elixir/OTP umbrella for Arya's real-money poker backend, built to scale from
-~2,000 to **20,000+ concurrent players** (50k+ future) plus thousands of read-only spectators
-per table. Live hand state lives in stateful actors (`:gen_statem`, one per table); the
-database is demoted to an asynchronous ledger; money-correctness is anchored in the durable
-layer (Kafka ordering + Aurora `UNIQUE(stream_id, version)` + a fencing token), independent of
-the actor runtime.
+Real-time backend for arya poker, scaling toward **20,000+ concurrent players and
+spectators**. arya's client uses **Socket.IO**, so the architecture is a Node/Socket.IO
+**edge tier** over a **Kafka** command backbone, with an authoritative **C#/.NET + Orleans**
+game-logic tier.
 
-- **Requirements:** `docs/brainstorms/2026-06-14-arya-poker-scale-architecture-requirements.md`
-- **Plan (authoritative):** `docs/plans/2026-06-15-001-feat-arya-poker-scale-architecture-plan.md`
+```
+  Players / Spectators (Socket.IO, wss://)
+            │  command ("Bet $500")              ▲ table state (JSON)
+            ▼                                    │
+  ┌───────────────────────────────┐   ssubscribe(updates:<table>) per hosted table
+  │ Node edge gateway (this repo)  │ ──────────────────────────────────┐
+  │  ws-only · eiows · sharded     │                                   │
+  └──────────────┬────────────────┘                                   │
+                 │ produce (key = table_id)                            │
+                 ▼                                                     │
+        ┌──────────────────┐      ┌──────────────────────────┐   ┌────┴─────────┐
+        │ Kafka backbone   │ ───▶ │ C#/.NET + Orleans engine │──▶│ Redis 7      │
+        │ table.commands   │      │ (authoritative, planned) │   │ sharded P/S  │
+        └──────────────────┘      └──────────────────────────┘   └──────────────┘
+```
 
-## Apps
+The edge holds **no game state and runs no poker logic** — it terminates `wss://`,
+authenticates, routes commands into Kafka, and fans published table updates back to room
+members. Correctness, money, and recovery live in the logic tier.
 
-| App | Role | Status |
-|---|---|---|
-| `poker_core` | Pure domain + table actor (cards, shuffle, evaluator, side-pots, hand FSM) | **Implemented (U1–U3)** |
-| `poker_cluster` | Horde registry + quorum strategy + libcluster | Skeleton (U7) |
-| `poker_stream` | Kafka producer, Aurora ledger consumer, Redis projector, snapshot/fence | Skeleton (U4, U6, U9, U10) |
-| `poker_web` | Phoenix endpoint + Channels (player ingress/egress) | Skeleton (U8) |
-| `poker_spectator` | Decoupled, seconds-delayed read-only viewer fan-out | Skeleton (U12) |
+> **History:** an earlier Elixir/OTP implementation of the logic tier (hand evaluator,
+> side-pots, hand state machine, durable-before-ack event production) lives in git history
+> prior to the pivot commit, and is referenceable for porting to Orleans. The original
+> architecture docs are under `docs/` (Elixir-flavored; superseded by this README).
 
-Only `poker_core` carries logic today. The durable produce, ETS snapshot, and PubSub
-broadcast are deliberately deferred to later units — the table actor applies actions
-synchronously in-memory and returns the events it *would* publish, so the domain runs
-standalone with **no Kafka / Aurora / Redis / DynamoDB required**.
+## The three scaling moves
 
-## Prerequisites
+| # | Move | Why | Where |
+|---|------|-----|-------|
+| 1 | **WebSocket-only transport** | Kills HTTP long-polling, so **no sticky sessions** — a socket is one long-lived TCP connection; scale-down / cell-tower handoff can't throw `Session ID unknown`. | `config.js` (`transports: ["websocket"]`), `server.js` |
+| 2 | **eiows WS engine** | Native C++ engine drops per-idle-socket RAM (~30KB → ~4KB), so a few Node containers hold 20k connections. Optional native dep, loaded defensively. | `server.js` (`resolveWsEngine`) |
+| 3 | **Redis sharded pub/sub** | A node subscribes to a table's update channel **only while it hosts members of that room**, so an update for table 45 reaches only the relevant nodes instead of waking the whole fleet. Also the Socket.IO sharded adapter for node↔node fan-out. | `egress.js` (`RedisShardedBus`), `gateway.js` (ref-counted subscribe), `server.js` (`createShardedAdapter`) |
 
-- Elixir / OTP (recent stable)
-- `mix deps.get` (no external services needed for the current scope)
+## Repo layout
 
-## Running the tests
+```
+edge/            Node/Socket.IO edge gateway (this deliverable)
+  src/
+    config.js        env-driven config; memory vs infra mode
+    auth.js          JWT verify + Socket.IO auth middleware
+    ingress.js       CommandSink port: InMemory + Kafka (key = table_id)
+    egress.js        UpdateBus port: InMemory + RedisSharded (ssubscribe/spublish)
+    gateway.js       Socket.IO wiring + per-table ref-counted subscription
+    stub-engine.js   placeholder logic tier (→ replace with C#/Orleans)
+    server.js        entrypoint: assemble from config, start
+  test/              node:test — auth unit + socket.io-client integration
+infra/
+  docker-compose.yml Redis 7 + Kafka (single-node KRaft) for infra mode
+docs/                original (Elixir-era) architecture brainstorm + plan
+```
+
+## Run it
+
+Prereqs: Node ≥ 20. (`cd edge && npm install` once.)
+
+**Memory mode (default — no infra).** Runs the full client→command→engine→update→client
+loop in-process (in-memory command sink + update bus + stub engine):
 
 ```bash
-mix test                                            # whole umbrella
-mix test apps/poker_core                            # one app
-mix test apps/poker_core/test/hand/engine_test.exs  # one file
-mix test apps/poker_core/test/pot/side_pot_test.exs:42   # one test by line
+cd edge
+npm start                      # listens on :4000, EDGE_MODE=memory
 ```
 
-### What the tests cover
+**Infra mode (production-shaped).** Real Kafka + Redis sharded pub/sub + the Socket.IO
+sharded adapter + (optionally) the native eiows engine:
 
-`poker_core` has the real coverage (**61 tests + 1 doctest**); the other four apps currently
-hold a single placeholder doctest each.
-
-| Area | File | What it proves |
-|---|---|---|
-| Shuffle | `cards/shuffle_test.exs` | CSPRNG Fisher–Yates; same seed → identical deck (replay determinism, KTD-6); full 52-card deck, no dupes |
-| Hand evaluator | `cards/evaluator_test.exs` | Ranks every category (high card → straight flush); kicker tiebreaks; ties; best-5-of-7 |
-| Side pots | `pot/side_pot_test.exs` | Layered all-ins, folded-player exclusion, **chip conservation** (sum of pots == contributions), deterministic odd-chip remainder — the highest-risk money path |
-| Betting rules | `hand/betting_test.exs` | Legal-action validation: check only with no bet to call, min-raise, all-in below call, out-of-turn rejection |
-| Hand engine | `hand/engine_test.exs` | Scripted full hands: blinds → streets → showdown / uncontested; round-close logic; `action_id` idempotency (KTD-7) |
-| Table actor | `table/table_test.exs` | The live `:gen_statem`: join → start_hand → route actions → advance turn; out-of-turn rejection; turn-deadline auto-fold |
-
-## Driving a hand interactively (no infra)
-
-Because all external I/O is deferred, you can drive a full hand in-memory right now. Start a
-session with `iex -S mix`:
-
-```elixir
-{:ok, pid} = PokerCore.Table.start_link(:demo, %{small_blind: 1, big_blind: 2, turn_ms: 60_000})
-:ok = PokerCore.Table.join(pid, "alice", 0, 200)
-:ok = PokerCore.Table.join(pid, "bob",   1, 200)
-:ok = PokerCore.Table.join(pid, "carol", 2, 200)
-:ok = PokerCore.Table.start_hand(pid)
-
-s = PokerCore.Table.state(pid)
-# s.phase == :preflop, s.current_bet == 2, s.to_act == <seat on the clock>
-
-# Each action returns {:ok, events} — the events the table would publish to Kafka in U4.
-{:ok, events} = PokerCore.Table.action(pid, %{seat: s.to_act, type: :call, action_id: "a1"})
-PokerCore.Table.state(pid)   # inspect updated stacks / pot / to_act / board
+```bash
+docker compose -f infra/docker-compose.yml up -d
+cd edge
+EDGE_MODE=infra REDIS_URL=redis://127.0.0.1:6379 KAFKA_BROKERS=127.0.0.1:9092 \
+  EDGE_STUB_ENGINE=true npm start
 ```
 
-Action maps are `%{seat:, type:, amount?, action_id?}` where `type` is one of
-`:fold | :check | :call | :bet | :raise`. There is **no running server / WebSocket yet** —
-player ingress arrives with Phoenix Channels (U8), and the full bootable system (brokers,
-ledger, lobby, spectators) lands across U4–U14.
+### Client contract
+
+The server is WebSocket-only, so clients **must** match:
+
+```js
+const socket = io("wss://engine.arya.poker", {
+  transports: ["websocket"],     // step 1 — no long-polling fallback
+  auth: { token: "<JWT>" },      // HS256, `sub` = userId, optional `tables` allowlist
+});
+
+socket.emit("join_table", "t1", (ack) => {});                 // ack: {ok}
+socket.emit("action", { tableId: "t1", type: "bet", amount: 500, actionId: "a1" }, (ack) => {});
+socket.on("state", (update) => { /* { tableId, pot, lastAction, ... } */ });
+```
+
+## Configuration
+
+| Env | Default | Meaning |
+|-----|---------|---------|
+| `EDGE_MODE` | `memory` | `memory` (no infra) or `infra` (Kafka + Redis) |
+| `PORT` | `4000` | listen port |
+| `JWT_SECRET` | `dev-secret-change-me` | HS256 secret for auth |
+| `EDGE_TRANSPORTS` | `websocket` | Socket.IO transports (keep `websocket`) |
+| `EDGE_EIOWS` | `true` in infra | use the native eiows engine if available |
+| `REDIS_URL` | `redis://127.0.0.1:6379` | Redis 7 (sharded pub/sub) |
+| `KAFKA_BROKERS` | `127.0.0.1:9092` | Kafka bootstrap brokers |
+| `KAFKA_COMMANDS_TOPIC` | `table.commands` | command topic (keyed by table_id) |
+| `EDGE_STUB_ENGINE` | `true` in memory | run the placeholder logic tier in-process |
+
+## Tests
+
+```bash
+cd edge && npm test          # node:test
+```
+
+Covers: JWT verification (valid / missing / no-subject / wrong-secret / expired / allowlist)
+and the gateway over `socket.io-client` (auth rejection, join→action→state round-trip,
+action-before-join rejection, table allowlist, per-table subscription ref-counting + fan-out
+to multiple room members + release on disconnect).
+
+## Status / next
+
+- ✅ **Edge gateway** — the three scaling moves, auth, rooms, Kafka ingress, Redis sharded
+  egress, stub engine, tests.
+- ⏭️ **Logic tier (C#/.NET + Orleans)** — authoritative game engine: consume `table.commands`,
+  one grain per table, money correctness + ledger, publish updates to `updates:<table>`.
+- ⏭️ Spectator scale, deploy/drain, load/soak/chaos.

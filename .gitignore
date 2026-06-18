@@ -1,21 +1,9 @@
-# The directory Mix will write compiled artifacts to.
-/_build/
+# Node
+node_modules/
+npm-debug.log*
+.env
+.env.*
 
-# If you run "mix test --cover", coverage assets end up here.
-/cover/
-
-# The directory Mix downloads your dependencies sources to.
-/deps/
-
-# Where third-party dependencies like ExDoc output generated docs.
-/doc/
-
-# Temporary files, for example, from tests.
+# Misc
 /tmp/
-
-# If the VM crashes, it generates a dump, let's ignore it too.
-erl_crash.dump
-
-# Also ignore archive artifacts (built via "mix archive.build").
-*.ez
-
+*.log

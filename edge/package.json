@@ -1,0 +1,27 @@
+{
+  "name": "arya-edge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "arya poker — Node/Socket.IO edge gateway (WebSocket-only, eiows, Redis sharded fan-out)",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.3"
+  },
+  "optionalDependencies": {
+    "eiows": "^9.2.0"
+  },
+  "dependencies": {
+    "@socket.io/redis-adapter": "^8.3.0",
+    "ioredis": "^5.11.1",
+    "jsonwebtoken": "^9.0.3",
+    "kafkajs": "^2.2.4",
+    "socket.io": "^4.8.3"
+  }
+}
