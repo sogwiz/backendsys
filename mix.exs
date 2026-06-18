@@ -1,4 +1,4 @@
-defmodule Hijack.MixProject do
+defmodule Arya.MixProject do
   use Mix.Project
 
   def project do

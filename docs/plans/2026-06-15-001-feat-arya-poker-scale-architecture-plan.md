@@ -1,15 +1,15 @@
 ---
-title: "feat: Hijack Poker scale architecture (2k → 20k+ concurrent users)"
+title: "feat: Arya Poker scale architecture (2k → 20k+ concurrent users)"
 type: feat
 status: active
 date: 2026-06-15
-origin: docs/brainstorms/2026-06-14-hijack-poker-scale-architecture-requirements.md
+origin: docs/brainstorms/2026-06-14-arya-poker-scale-architecture-requirements.md
 depth: deep
 ---
 
-# feat: Hijack Poker Production Runtime (Scale to 20k → 50k Concurrent Users)
+# feat: Arya Poker Production Runtime (Scale to 20k → 50k Concurrent Users)
 
-Greenfield Elixir/OTP **production runtime** for Hijack's real-money poker platform, built to
+Greenfield Elixir/OTP **production runtime** for Arya's real-money poker platform, built to
 scale from ~2,000 to **20,000+ concurrent players now and 50,000+ in the future**, plus
 thousands of read-only spectators per tournament table. Authoritative game state lives in
 stateful actors; the database is demoted to an asynchronous ledger; money-correctness is
@@ -17,7 +17,7 @@ anchored in the durable layer (Kafka + DB constraints + fencing), independent of
 runtime. Gameplay must feel snappy (sub-100ms turn acks) while remaining strictly correct
 (no confirmed bet lost, no double payout, fully auditable).
 
-**Origin:** `docs/brainstorms/2026-06-14-hijack-poker-scale-architecture-requirements.md`.
+**Origin:** `docs/brainstorms/2026-06-14-arya-poker-scale-architecture-requirements.md`.
 This plan carries forward that document's architecture, money model, scope boundaries, and
 success criteria, with planning-time decisions made with the user on 2026-06-15:
 
@@ -37,7 +37,7 @@ success criteria, with planning-time decisions made with the user on 2026-06-15:
 
 ## Problem Frame
 
-Hijack's current backend tops out at ~2,000 concurrent users because the **live game path
+Arya's current backend tops out at ~2,000 concurrent users because the **live game path
 round-trips to Aurora MySQL on player actions**, saturating the connection pool / query
 queue (query-queue starvation). The contention is on the write path, so read replicas don't
 help.
@@ -46,7 +46,7 @@ The redesign removes the database from the turn path entirely: each poker table 
 single stateful process holding live hand state in RAM, validating actions in-memory; a
 durable event log (Kafka) is the off-node source of truth; Aurora is fed asynchronously and
 batched at hand boundaries only. The deliverable is the **production operational runtime** —
-the system that actually runs Hijack's real-money poker.
+the system that actually runs Arya's real-money poker.
 
 This is a **real-money production system**: no confirmed bet may ever be lost, no pot may be
 paid twice, and every state transition must be auditable. Correctness is enforced at the
@@ -312,7 +312,7 @@ Elixir umbrella; apps separate the concerns so the web tier, spectator tier, and
 each scale independently of the game tier.
 
 ```text
-hijack/
+arya/
 ├── mix.exs                      # umbrella root
 ├── config/                      # env config: kafka, aurora, redis, dynamo, clustering
 ├── apps/
@@ -794,7 +794,7 @@ the table mailbox.
 
 ## Sources & Research
 
-- Origin requirements: `docs/brainstorms/2026-06-14-hijack-poker-scale-architecture-requirements.md`
+- Origin requirements: `docs/brainstorms/2026-06-14-arya-poker-scale-architecture-requirements.md`
 - Framework/version research (2026-06-15): Phoenix 1.8.8 / `phoenix_pubsub` 2.2 (`:pg` fan-out),
   Horde 0.10 (AP / no netsplit single-registration), libcluster 3.5 (no built-in AWS strategy;
   Gossip unavailable on Fargate), Broadway 1.3 + first-party `broadway_kafka` (no first-party

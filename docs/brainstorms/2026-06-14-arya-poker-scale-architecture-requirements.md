@@ -1,8 +1,8 @@
-# Hijack Poker — Scale Architecture (2k → 20k+ Concurrent Users)
+# Arya Poker — Scale Architecture (2k → 20k+ Concurrent Users)
 
 **Date:** 2026-06-14 · **Updated:** 2026-06-17 (decisions evolved during planning)
 **Type:** Requirements / Architecture blueprint (brainstorm output)
-**Status:** Planned — see `docs/plans/2026-06-15-001-feat-hijack-poker-scale-architecture-plan.md`
+**Status:** Planned — see `docs/plans/2026-06-15-001-feat-arya-poker-scale-architecture-plan.md`
 **Scope tier:** Deep — architectural
 
 > This is a technical/architectural brainstorm, so implementation detail is the subject
@@ -13,7 +13,7 @@
 > this doc has been reconciled to them. The implementation plan is the authoritative source
 > for *how*:
 > 1. **This is the production runtime, not a demo.** The user confirmed the system becomes
->    Hijack's actual operational backend. Scale target now **20k concurrent players now,
+>    Arya's actual operational backend. Scale target now **20k concurrent players now,
 >    50k+ future**, plus thousands of read-only spectators per tournament table.
 > 2. **Streaming backbone is Kafka (MSK Serverless), not Kinesis** — first-party Elixir
 >    tooling (`broadway_kafka`), lower money-path latency, better partition scaling.
@@ -25,7 +25,7 @@
 
 ## 1. Problem
 
-Hijack's current poker backend tops out at **~2,000 concurrent users**. The bottleneck is
+Arya's current poker backend tops out at **~2,000 concurrent users**. The bottleneck is
 **AWS Aurora MySQL**: the live game path round-trips to the database on player actions, so
 the DB connection pool / query queue saturates under concurrency (query queue starvation).
 Read replicas don't help — the contention is on the **write path**.
@@ -252,7 +252,7 @@ hot-code-upgrade on money paths.
 - Tournament lifecycle, multi-region/active-active.
 
 ### Outside this product's identity
-- A rewrite of Hijack's frontend or client apps.
+- A rewrite of Arya's frontend or client apps.
 
 ---
 
@@ -292,7 +292,7 @@ hot-code-upgrade on money paths.
 ## 9. Open Questions — resolved during planning
 
 These brainstorm open questions are now settled in the plan
-(`docs/plans/2026-06-15-001-feat-hijack-poker-scale-architecture-plan.md`):
+(`docs/plans/2026-06-15-001-feat-arya-poker-scale-architecture-plan.md`):
 
 - Snapshot store → **DynamoDB** (S3 optional for cold archive); cadence at hand boundaries.
 - Streaming → **Kafka / MSK Serverless** (replaced the Kinesis shard-sizing question).
