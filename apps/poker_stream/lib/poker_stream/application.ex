@@ -8,8 +8,10 @@ defmodule PokerStream.Application do
   @impl true
   def start(_type, _args) do
     children = [
-      # Starts a worker by calling: PokerStream.Worker.start_link(arg)
-      # {PokerStream.Worker, arg}
+      # In-memory durable-log backend (stands in for the Kafka topic, U4).
+      PokerStream.Producer.Log,
+      # Supervises the async produce-with-retry tasks (KTD-2).
+      {Task.Supervisor, name: PokerStream.ProducerTasks}
     ]
 
     # See https://hexdocs.pm/elixir/Supervisor.html

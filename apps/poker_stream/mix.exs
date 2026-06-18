@@ -26,9 +26,10 @@ defmodule PokerStream.MixProject do
   # Run "mix help deps" to learn about dependencies.
   defp deps do
     [
-      # {:dep_from_hexpm, "~> 0.3.0"},
-      # {:dep_from_git, git: "https://github.com/elixir-lang/my_dep.git", tag: "0.1.0"},
-      # {:sibling_app_in_umbrella, in_umbrella: true}
+      # The stream app provides the durable-log adapter for poker_core's
+      # `PokerCore.Producer` port and (de)serializes its events (U4). The
+      # dependency points stream -> core; core never depends on stream.
+      {:poker_core, in_umbrella: true}
     ]
   end
 end
