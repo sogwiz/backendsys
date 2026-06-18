@@ -143,7 +143,17 @@ defmodule PokerCore.Table do
   end
 
   # Turn deadline expired — auto-act for the player on the clock, durably.
-  # (The clock is disarmed while a produce is in flight, so `pending` is nil here.)
+  #
+  # gen_statem discards an already-fired state_timeout when the clock is reset
+  # (begin_durable disarms to :infinity during a produce; every transition to
+  # `to_act = nil` re-arms via turn_timeout/1) — so in practice this only runs
+  # with a live `to_act` and `pending == nil`. The nil guard is belt-and-
+  # suspenders: it keeps crash-safety from depending on that timing guarantee in
+  # a money-critical FSM (a stray timeout after a hand ends must never crash).
+  def handle_event(:state_timeout, :turn, :running, %{state: %State{to_act: nil}}) do
+    :keep_state_and_data
+  end
+
   def handle_event(:state_timeout, :turn, :running, data) do
     seat = data.state.to_act
     auto = auto_action(data.state, seat)
