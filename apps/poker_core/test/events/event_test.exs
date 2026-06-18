@@ -5,7 +5,13 @@ defmodule PokerCore.Events.EventTest do
 
   describe "from_engine/3" do
     test "maps canonical engine events to typed payload structs" do
-      hs = Event.from_engine(%{type: :hand_started, hand_no: 1, button: 0, seed_commitment: "c"}, :t1, 1)
+      hs =
+        Event.from_engine(
+          %{type: :hand_started, hand_no: 1, button: 0, seed_commitment: "c"},
+          :t1,
+          1
+        )
+
       assert %HandStarted{hand_no: 1, button: 0, seed_commitment: "c"} = hs.data
 
       bet = Event.from_engine(%{type: :player_bet, seat: 2, amount: 50}, :t1, 2)
@@ -14,7 +20,9 @@ defmodule PokerCore.Events.EventTest do
       street = Event.from_engine(%{type: :street_dealt, phase: :flop, cards: [1, 2, 3]}, :t1, 3)
       assert %StreetDealt{phase: :flop, cards: [1, 2, 3]} = street.data
 
-      pot = Event.from_engine(%{type: :pot_awarded, seat: 1, amount: 100, uncontested: true}, :t1, 4)
+      pot =
+        Event.from_engine(%{type: :pot_awarded, seat: 1, amount: 100, uncontested: true}, :t1, 4)
+
       assert %PotAwarded{seat: 1, amount: 100, uncontested: true} = pot.data
     end
 
@@ -60,7 +68,9 @@ defmodule PokerCore.Events.EventTest do
 
   describe "Codec round-trip" do
     test "encode |> decode reproduces the event exactly (typed payload preserved)" do
-      ev = Event.from_engine(%{type: :pot_awarded, seat: 1, amount: 100, uncontested: false}, :t1, 3)
+      ev =
+        Event.from_engine(%{type: :pot_awarded, seat: 1, amount: 100, uncontested: false}, :t1, 3)
+
       assert ev == ev |> Codec.encode() |> Codec.decode()
     end
 

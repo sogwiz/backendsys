@@ -77,7 +77,8 @@ defmodule PokerCore.Table do
 
   # While a durable produce is in flight, refuse new mutations.
   def handle_event({:call, from}, cmd, :running, %{pending: pending})
-      when pending != nil and (cmd == :start_hand or (is_tuple(cmd) and elem(cmd, 0) in [:join, :action])) do
+      when pending != nil and
+             (cmd == :start_hand or (is_tuple(cmd) and elem(cmd, 0) in [:join, :action])) do
     {:keep_state_and_data, [{:reply, from, {:error, :awaiting_durability}}]}
   end
 
@@ -109,7 +110,12 @@ defmodule PokerCore.Table do
   end
 
   # Broker confirmed the write is durable → commit the candidate and ack.
-  def handle_event(:info, {:produce_ack, ref, {:ok, _offset}}, :running, %{pending: %{ref: ref} = p} = data) do
+  def handle_event(
+        :info,
+        {:produce_ack, ref, {:ok, _offset}},
+        :running,
+        %{pending: %{ref: ref} = p} = data
+      ) do
     data = %{data | state: p.next_state, pending: nil}
 
     # U5: snapshot `p.next_state` to ETS here (fast-restart cache).
@@ -120,7 +126,12 @@ defmodule PokerCore.Table do
   end
 
   # Broker failed → reply error, leave state unmutated (R2), re-arm the clock.
-  def handle_event(:info, {:produce_ack, ref, {:error, reason}}, :running, %{pending: %{ref: ref} = p} = data) do
+  def handle_event(
+        :info,
+        {:produce_ack, ref, {:error, reason}},
+        :running,
+        %{pending: %{ref: ref} = p} = data
+      ) do
     data = %{data | pending: nil}
     replies = if p.from, do: [{:reply, p.from, {:error, reason}}], else: []
     {:keep_state, data, replies ++ [turn_timeout(data.state)]}

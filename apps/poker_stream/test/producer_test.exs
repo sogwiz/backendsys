@@ -25,7 +25,12 @@ defmodule PokerStream.ProducerTest do
 
   describe "produce_sync/3 — durable append" do
     test "partitions by table_id with independent monotonic offsets" do
-      assert {:ok, 1} = Producer.produce_sync(:part_a, events(:part_a, [{:player_bet, 1}, {:player_bet, 2}]))
+      assert {:ok, 1} =
+               Producer.produce_sync(
+                 :part_a,
+                 events(:part_a, [{:player_bet, 1}, {:player_bet, 2}])
+               )
+
       assert {:ok, 0} = Producer.produce_sync(:part_b, events(:part_b, [{:player_bet, 1}]))
       # a's partition is untouched by b; next append to a continues its offset
       assert {:ok, 2} = Producer.produce_sync(:part_a, events(:part_a, [{:player_bet, 3}]))
@@ -84,7 +89,10 @@ defmodule PokerStream.ProducerTest do
   describe "produce/3 — async ack (PokerCore.Producer behaviour)" do
     test "delivers {:produce_ack, ref, {:ok, offset}} to reply_to" do
       ref = make_ref()
-      :ok = Producer.produce(:async, events(:async, [{:player_bet, 1}]), ref: ref, reply_to: self())
+
+      :ok =
+        Producer.produce(:async, events(:async, [{:player_bet, 1}]), ref: ref, reply_to: self())
+
       assert_receive {:produce_ack, ^ref, {:ok, 0}}, 1_000
     end
 

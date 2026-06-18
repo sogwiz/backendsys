@@ -24,7 +24,12 @@ defmodule PokerCore.Table.DurableAckTest do
     def produce(table_id, events, opts) do
       ref = Keyword.fetch!(opts, :ref)
       reply_to = Keyword.fetch!(opts, :reply_to)
-      send(Application.fetch_env!(:poker_core, :ctrl_test_pid), {:produced, table_id, events, ref, reply_to})
+
+      send(
+        Application.fetch_env!(:poker_core, :ctrl_test_pid),
+        {:produced, table_id, events, ref, reply_to}
+      )
+
       :ok
     end
   end
