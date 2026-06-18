@@ -1,0 +1,28 @@
+<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Orleans 10.x — aligned with the .NET 10 runtime. -->
+    <PackageVersion Include="Microsoft.Orleans.Sdk" Version="10.2.0" />
+    <PackageVersion Include="Microsoft.Orleans.Server" Version="10.2.0" />
+
+    <!-- Streaming + cache -->
+    <PackageVersion Include="Confluent.Kafka" Version="2.14.2" />
+    <PackageVersion Include="StackExchange.Redis" Version="3.0.0" />
+
+    <!-- Test (versions from `dotnet new xunit` on SDK 10) -->
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageVersion Include="xunit" Version="2.9.3" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.4" />
+    <PackageVersion Include="coverlet.collector" Version="6.0.4" />
+
+    <!-- Deferred to their units (pinned here when introduced):
+         EF Core + Pomelo.EntityFrameworkCore.MySql  -> U8 (ledger)
+         Microsoft.Orleans.Persistence.Redis,
+         Microsoft.Orleans.Clustering.AdoNet         -> U5 (prod persistence/clustering)
+         Microsoft.Orleans.TestingHost               -> U4 (grain tests)
+         Testcontainers.*                            -> U10 (integration) -->
+  </ItemGroup>
+</Project>
