@@ -1,5 +1,8 @@
 using System.Data.Common;
+using Arya.Grains;
+using Arya.Grains.Abstractions;
 using Arya.Streaming;
+using Confluent.Kafka;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using StackExchange.Redis;
@@ -53,14 +56,27 @@ builder.UseOrleans(silo =>
 
 if (infra)
 {
-    // Kafka command consumer (U6) — only in infra mode (dev has no broker).
+    string kafkaBrokers = Environment.GetEnvironmentVariable("KAFKA_BROKERS") ?? "127.0.0.1:9092";
+
+    // Event egress (U7): events -> table.events, public view -> Redis updates:<table>.
+    builder.Services.AddSingleton<IProducer<string, string>>(_ =>
+        new ProducerBuilder<string, string>(new ProducerConfig { BootstrapServers = kafkaBrokers }).Build());
+    builder.Services.AddSingleton<IConnectionMultiplexer>(_ => ConnectionMultiplexer.Connect(redisUrl));
+    builder.Services.AddSingleton<ITableEgress, KafkaRedisTableEgress>();
+
+    // Kafka command consumer (U6).
     builder.Services.AddSingleton(new CommandConsumerOptions
     {
-        BootstrapServers = Environment.GetEnvironmentVariable("KAFKA_BROKERS") ?? "127.0.0.1:9092",
+        BootstrapServers = kafkaBrokers,
         Topic = Environment.GetEnvironmentVariable("KAFKA_COMMANDS_TOPIC") ?? "table.commands",
         GroupId = Environment.GetEnvironmentVariable("KAFKA_GROUP_ID") ?? "arya-engine",
     });
     builder.Services.AddHostedService<CommandConsumer>();
+}
+else
+{
+    // Dev / no-infra: the grain still needs an egress; drop the batch.
+    builder.Services.AddSingleton<ITableEgress, NoOpTableEgress>();
 }
 
 using var host = builder.Build();

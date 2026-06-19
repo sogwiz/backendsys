@@ -1,5 +1,6 @@
 using Arya.Domain.Hand;
 using Arya.Grains.Abstractions;
+using Microsoft.Extensions.DependencyInjection;
 using Orleans.Hosting;
 using Orleans.TestingHost;
 
@@ -19,11 +20,15 @@ public sealed class ClusterFixture : IDisposable
 
     public void Dispose() => Cluster.StopAllSilos();
 
-    // The grain persists to a "tableStore" provider; in tests it is in-memory
-    // grain storage, which survives grain deactivation (so reactivation restores).
+    // The grain persists to a "tableStore" provider (in-memory grain storage, which
+    // survives deactivation) and emits via ITableEgress (a recording test egress).
     private sealed class SiloConfigurator : ISiloConfigurator
     {
-        public void Configure(ISiloBuilder siloBuilder) => siloBuilder.AddMemoryGrainStorage("tableStore");
+        public void Configure(ISiloBuilder siloBuilder)
+        {
+            siloBuilder.AddMemoryGrainStorage("tableStore");
+            siloBuilder.Services.AddSingleton<ITableEgress, RecordingTableEgress>();
+        }
     }
 }
 
@@ -143,5 +148,31 @@ public sealed class TableGrainTests(ClusterFixture fixture) : IClassFixture<Clus
         var result = await g.Apply(Action("mallory", ActionType.Call, actionId: "x"));
         Assert.False(result.Ok);
         Assert.Equal("not_seated", result.Error);
+    }
+
+    [Fact]
+    public async Task Mutations_EmitVersionStampedEvents_AndPublishViewWithActionId()
+    {
+        var g = await ThreeHandedDealt("t_egress"); // StartHand emits a batch
+
+        var afterStart = RecordingTableEgress.For("t_egress");
+        var startBatch = afterStart[0];
+        Assert.Equal(1, startBatch.FirstVersion);  // stream version starts at 1
+        Assert.NotEmpty(startBatch.Events);         // HandStarted, hole-cards, blinds...
+        Assert.Null(startBatch.ActionId);           // start_hand carries no action id
+
+        int actor = (await g.GetView()).ToAct!.Value;
+        await g.Apply(Action(User(actor), ActionType.Call, actionId: "egA"));
+
+        var batches = RecordingTableEgress.For("t_egress");
+        Assert.True(batches.Count >= 2);
+        var actionBatch = batches[^1];
+
+        Assert.Equal("egA", actionBatch.ActionId); // action_id correlated for the player ack (KTD-9)
+        // versions are contiguous and monotonic across batches
+        Assert.Equal(startBatch.FirstVersion + startBatch.Events.Count, actionBatch.FirstVersion);
+        Assert.Equal("t_egress", actionBatch.View.TableId);
+        // the published view is the public projection — its type carries no hole cards (R7)
+        Assert.NotEmpty(actionBatch.View.Seats);
     }
 }

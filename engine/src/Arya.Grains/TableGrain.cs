@@ -1,3 +1,4 @@
+using Arya.Domain.Events;
 using Arya.Domain.Hand;
 using Arya.Grains.Abstractions;
 using Orleans.Runtime;
@@ -20,7 +21,8 @@ namespace Arya.Grains;
 /// to Kafka (audit) + Redis egress.
 /// </summary>
 public sealed class TableGrain(
-    [PersistentState("table", "tableStore")] IPersistentState<TableSnapshot> store)
+    [PersistentState("table", "tableStore")] IPersistentState<TableSnapshot> store,
+    ITableEgress egress)
     : Grain, ITableGrain
 {
     private TableState _state = null!;
@@ -63,8 +65,7 @@ public sealed class TableGrain(
             return new ApplyResult(false, result.Error, null);
         }
 
-        await Commit(result.State!);
-        return new ApplyResult(true, null, View());
+        return new ApplyResult(true, null, await EmitThenCommit(result.State!, result.Events, actionId: null));
     }
 
     public async Task<ApplyResult> Apply(ActionCommand command)
@@ -84,16 +85,35 @@ public sealed class TableGrain(
             return new ApplyResult(false, result.Error, null);
         }
 
-        await Commit(result.State!); // persist-before-ack (KTD-2)
-        // U7: produce result.Events to Kafka (audit topic) + Redis sharded egress here.
-        return new ApplyResult(true, null, View());
+        // Idempotent replay (no new events): state unchanged, nothing to emit/persist.
+        if (result.Events.Count == 0)
+        {
+            return new ApplyResult(true, null, View());
+        }
+
+        return new ApplyResult(true, null, await EmitThenCommit(result.State!, result.Events, command.ActionId));
     }
 
     public Task<TableView> GetView() => Task.FromResult(View());
 
-    // Persist the candidate snapshot FIRST, then advance in-RAM state — so a
-    // storage failure leaves the activation consistent with the durable snapshot
-    // (the command reprocesses cleanly) rather than acked-but-not-durable (R2).
+    // Stamp the engine's events with monotonic stream versions, emit them (audit +
+    // player egress) **before** persisting (emit-then-persist — events reach the
+    // durable log first; a crash before persist re-emits the same (table_id,
+    // version) on reprocess, which downstream consumers dedupe — at-least-once,
+    // never lost), then persist the snapshot and advance in-RAM state.
+    private async Task<TableView> EmitThenCommit(TableState next, IReadOnlyList<IGameEvent> events, string? actionId)
+    {
+        long firstVersion = _state.Version + 1;
+        var committed = next with { Version = _state.Version + events.Count };
+        var view = TableViewMapper.ToView(committed);
+
+        await egress.Publish(new EgressBatch(committed.TableId, firstVersion, events, view, actionId));
+        await Commit(committed);
+        return view;
+    }
+
+    // Persist the snapshot, then advance in-RAM state — a storage failure leaves
+    // the activation consistent with the durable snapshot (R2).
     private async Task Commit(TableState candidate)
     {
         store.State.Json = TableStateCodec.Serialize(candidate);
