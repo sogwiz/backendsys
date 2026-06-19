@@ -140,6 +140,32 @@ public sealed class TableGrainTests(ClusterFixture fixture) : IClassFixture<Clus
     }
 
     [Fact]
+    public async Task ChipsAreConservedAcrossMultipleHands()
+    {
+        var g = await ThreeHandedDealt("t_conserve"); // 3 players @ 200 = 600, hand 1 dealt
+        const int total = 600;
+
+        for (int hand = 0; hand < 5; hand++)
+        {
+            // fold around until the hand resolves (uncontested award)
+            var view = await g.GetView();
+            while (view.Phase != Phase.HandOver && view.ToAct is int seat)
+            {
+                await g.Apply(Action(User(seat), ActionType.Fold, actionId: $"h{hand}-s{seat}"));
+                view = await g.GetView();
+            }
+
+            Assert.Equal(Phase.HandOver, view.Phase);
+            Assert.Equal(total, view.Seats.Sum(s => s.Stack)); // chip conservation — no rake, nothing lost
+
+            if (hand < 4)
+            {
+                Assert.True((await g.StartHand()).Ok);
+            }
+        }
+    }
+
+    [Fact]
     public async Task ActionFromAUserNotSeated_IsRejected()
     {
         var g = await ThreeHandedDealt("t_intruder");

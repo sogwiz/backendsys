@@ -29,10 +29,14 @@
     <!-- Override the transitive native lib (2.1.11 has CVE GHSA-2m69-gcr7-jv3q); patched in 3.0.x. -->
     <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.3" />
     <PackageVersion Include="Testcontainers.MySql" Version="4.12.0" />
+    <PackageVersion Include="Testcontainers.Redis" Version="4.12.0" />
+    <PackageVersion Include="Testcontainers.Kafka" Version="4.12.0" />
 
     <!-- Test (versions from `dotnet new xunit` on SDK 10) -->
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageVersion Include="xunit" Version="2.9.3" />
+    <!-- Honest runtime skip for Docker-gated integration tests (U10). -->
+    <PackageVersion Include="Xunit.SkippableFact" Version="1.5.61" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.4" />
     <PackageVersion Include="coverlet.collector" Version="6.0.4" />
 
