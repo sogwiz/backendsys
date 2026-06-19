@@ -17,6 +17,17 @@ services:
       - "6379:6379"
     command: ["redis-server", "--appendonly", "no"]
 
+  # Logic tier (engine/): the authoritative ledger (U8) AND Orleans ADO.NET
+  # clustering/membership (U5). Aurora MySQL in production; mysql:8 locally.
+  mysql:
+    image: mysql:8
+    ports:
+      - "3306:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: arya
+      MYSQL_DATABASE: arya
+    command: ["--default-authentication-plugin=caching_sha2_password"]
+
   kafka:
     image: apache/kafka:3.8.0
     ports:

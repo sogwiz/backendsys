@@ -4,6 +4,11 @@ npm-debug.log*
 .env
 .env.*
 
+# .NET
+bin/
+obj/
+*.user
+
 # Misc
 /tmp/
 *.log

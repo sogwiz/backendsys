@@ -1,7 +1,7 @@
 ---
 title: "feat: arya poker C#/.NET + Orleans logic tier"
 type: feat
-status: active
+status: completed
 date: 2026-06-18
 origin: docs/brainstorms/2026-06-14-arya-poker-scale-architecture-requirements.md (superseded architecture); pivot decided in session 2026-06-18
 depth: deep
@@ -88,6 +88,14 @@ framework.
 - **R11 (success)** — Sustain 20k+ concurrent tables/players with **flat Aurora write rate**
   and snappy turns (sub-100ms authoritative confirm under load); the one-writer invariant
   holds across silo membership change with **zero double-credit** (DB-anchored).
+- **R12** — Every event is **archived immutably to long-term cold storage** beyond Kafka's
+  retention window, for permanent audit history and analytics (table-health profiles, user
+  behavior, **collusion/cheating detection**, provably-fair verification). The archive runs on
+  its **own consumer group** — it never affects the money/lobby/egress paths or the turn path.
+  The audit stream carries **full fidelity** (revealed hole cards + raw shuffle seed at hand
+  end) for collusion/provably-fair analysis; the **public egress stays hole-card-free (R7)** —
+  hole cards persist only in the internal, access-controlled audit archive. *(new — audit
+  retention + analytics)*
 
 ---
 
@@ -114,9 +122,11 @@ relational write reintroduces exactly the turn-path DB contention this architect
 
 **KTD-4 — Kafka is ingress + audit, not the recovery path.** `table.commands` is the durable
 command ingress; the grain emits an immutable `table.events` stream for audit + downstream
-consumers (ledger writer, lobby, future spectators). Grain **recovery** is the Orleans
-snapshot (KTD-3), not Kafka replay — so recovery is near-constant-time and does not depend on
-retained event history.
+consumers (ledger writer, lobby, archiver, future spectators). Each is a **separate consumer
+group that receives the full stream** and selects client-side what it needs — Kafka has no
+per-subset subscription (see *Component topology*). Grain **recovery** is the Orleans snapshot
+(KTD-3), not Kafka replay — so recovery is near-constant-time and does not depend on retained
+event history.
 
 **KTD-5 — Money anchored below the runtime.** Aurora carries a `UNIQUE(stream_id, version)`
 constraint on every balance-affecting row, so a duplicate/zombie pot-award or settlement is
@@ -145,6 +155,27 @@ the edge's egress).
 `Microsoft.Orleans.Persistence.Redis`, EF Core + `Pomelo.EntityFrameworkCore.MySql`
 (Aurora MySQL), xUnit + `Testcontainers` for integration.
 
+**KTD-11 — Event archive to a cold-storage data lake (R12).** A dedicated consumer group on
+`table.events` lands the immutable stream in **S3 as Parquet, partitioned `dt=<date>/table_id=…`**,
+beyond Kafka retention — so Kafka retention only needs to cover the archive's max lag, not the
+audit horizon. The analytics team queries it via **Athena/Glue** (or loads to a warehouse) for
+table-health profiles, user behavior, and collusion/cheating detection; old partitions tier to
+Glacier.
+
+- **Mechanism — primary: MSK Connect S3 Sink connector** (managed, no app code; batched
+  Parquet, offset-tracked). **Alternative: a `Arya.Archive` .NET consumer** (`Confluent.Kafka`
+  hosted service) when custom enrichment/schema is needed. Either way it's an *independent*
+  consumer group, so it can never slow or block the ledger/lobby/egress consumers or the turn
+  path.
+- **Fidelity for cheating detection.** Collusion analysis needs the actual hands, so the
+  **internal** audit stream (distinct from the hole-card-stripped public egress, R7/KTD-9)
+  carries a `HandRevealed` event at showdown: the **revealed hole cards** of contesting seats
+  plus the **raw shuffle seed** (the post-hand reveal of KTD-6's commitment, enabling
+  provably-fair verification). Hole cards therefore persist only here, in the internal,
+  access-controlled archive — never on the public feed.
+- **Append-only & immutable.** Write-once objects; the archive is a system-of-record for
+  history independent of the operational ledger (which holds only money rows).
+
 ---
 
 ## High-Level Technical Design
@@ -166,15 +197,38 @@ the edge's egress).
    │ storage (snap) │                                          └─────────┬──────────────┘
    └────────────────┘                                                    │ emit events
                                                                          ▼
-                              ┌──────────────────────────────  Kafka table.events (audit)
-                              │                                          │
-                              ▼                                          ▼
-                  ┌────────────────────┐                    ┌────────────────────────┐
-                  │ Lobby projector    │                    │ Ledger writer          │
-                  │ → Redis lobby model│                    │ → Aurora MySQL         │
-                  └────────────────────┘                    │ UNIQUE(stream_id,ver)  │
-                                                            └────────────────────────┘
+                                    Kafka table.events (audit · full-fidelity, incl. HandRevealed)
+              ┌──────────────────────────────┬──────────────────────────────┬───────────────────────┐
+              ▼                              ▼                              ▼                        │
+   ┌────────────────────┐        ┌────────────────────────┐     ┌────────────────────────┐         │
+   │ Lobby projector    │        │ Ledger writer          │     │ Event archiver         │         │
+   │ → Redis lobby model│        │ → Aurora MySQL         │     │ (own consumer group)   │         │
+   │   (CQRS)           │        │   UNIQUE(stream_id,ver)│     │ → S3 data lake         │         │
+   └────────────────────┘        └────────────────────────┘     │   (Parquet, dt/table)  │         │
+                                                                 └───────────┬────────────┘         │
+                                                                             ▼                      │
+                                                            ┌────────────────────────────────┐      │
+                                                            │ Analytics (Athena / warehouse) │ ◀────┘
+                                                            │  table-health profiles · user  │  (each consumer
+                                                            │  behavior · collusion/cheating │   group reads at
+                                                            │  detection · provably-fair     │   its own offset)
+                                                            └────────────────────────────────┘
 ```
+
+**Every consumer group reads the *entire* `table.events` stream.** Kafka delivers all records
+to each group — there is no server-side subscribe-to-a-subset. The consumers differ only in
+what they *do* with the stream: the **ledger writer filters to the money boundaries** it
+persists (hand-end payouts, leave settlements) and discards mid-hand events; the **lobby
+projector** keeps the metadata it needs; the **archiver keeps everything**. So "Aurora gets
+only money boundaries" means the ledger *persists* only boundaries — its consumer still *reads*
+the full stream and drops the rest (a cheap type check). Independent consumer groups have
+independent offsets, so one lagging or filtering never affects another.
+
+> *Escape hatch (only if measured):* if the ledger consumer's read-and-discard volume ever
+> costs too much at scale, split topics — keep `table.events` full (for the archiver/lobby) and
+> have the grain **also** emit a thin `table.settlements` topic carrying just the four
+> wallet-boundary events, which the ledger consumes directly. It adds a second produce on the
+> money path, so it is an optimization, not the default.
 
 ### Command lifecycle (persist-before-ack, KTD-2)
 
@@ -212,13 +266,19 @@ engine/
     Arya.Streaming/                 # Kafka command consumer + event producer; Redis egress publisher
     Arya.Ledger/                    # EF Core ledger (Aurora), UNIQUE anchor, batched boundary writer, settlement adapter
     Arya.Lobby/                     # Redis CQRS projection + read API
+    Arya.Archive/                   # (U11, optional) .NET archive consumer — else MSK Connect S3 sink
     Arya.Silo/                      # silo host: clustering, grain persistence, DI, hosted services, config
   test/
     Arya.Domain.Tests/              # pure-logic tests (chip conservation, evaluator, side-pots)
     Arya.Grains.Tests/              # Orleans TestCluster (in-memory) grain behavior
-    Arya.Integration.Tests/         # Testcontainers: Kafka + Redis + MySQL end-to-end
+    Arya.Integration.Tests/         # Testcontainers: Kafka + Redis + MySQL (+ S3/MinIO for U11) end-to-end
 infra/
   docker-compose.yml                # extend: add MySQL (Aurora-compatible) alongside Redis + Kafka
+ops/
+  connect/                          # MSK Connect S3 Sink config for the table.events archive (U11)
+  analytics/                        # Glue/Athena DDL + partition layout for the data lake (U11)
+docs/
+  analytics/event-archive.md        # archive schema + query examples for the analytics team (U11)
 ```
 
 The per-unit **Files** sections are authoritative; the implementer may adjust layout.
@@ -352,8 +412,10 @@ Four phases, dependency-ordered, stable U-IDs.
 ### Phase D — Money, read, recovery & gates
 
 ### U8. Aurora ledger writer (async, batched, idempotent) + DB money anchor
-- **Goal:** A consumer of `table.events` applies **batched boundary** writes to Aurora; never
-  on the turn path (R4). The schema is the **last line of money correctness** (R5, KTD-5).
+- **Goal:** A consumer **reads the full `table.events` stream** and applies **batched boundary**
+  writes to Aurora — filtering to money boundaries (hand-end payouts, leave settlements) and
+  discarding mid-hand events; never on the turn path (R4). The schema is the **last line of
+  money correctness** (R5, KTD-5).
 - **Requirements:** R4, R5, R6, R10.
 - **Dependencies:** U7.
 - **Files:** `Arya.Ledger/LedgerConsumer.cs` (Confluent.Kafka hosted service),
@@ -404,6 +466,41 @@ Four phases, dependency-ordered, stable U-IDs.
   round-trip; chip-conservation invariant across a scripted multi-hand session.
 - **Verification:** recovery preserves chips; double-credit unreachable; end-to-end loop green.
 
+### U11. Event archive (long-term audit + analytics)
+- **Goal:** Persist the full `table.events` stream to a long-term, immutable cold-storage data
+  lake beyond Kafka retention, with the fidelity analytics needs for table-health profiles,
+  user behavior, and collusion/cheating detection (R12, KTD-11).
+- **Requirements:** R12, R8 (audit trail), R7 (egress stays hole-card-free).
+- **Dependencies:** U7 (consumes `table.events`); enriches the event model from U3.
+- **Files:** `Arya.Domain/Events/GameEvents.cs` (+ `HandRevealed` — revealed hole cards at
+  showdown + raw seed), `Arya.Domain/Hand/Engine.cs` (emit `HandRevealed` at showdown),
+  `Arya.Streaming/EventProducer.cs` (include it on the **audit** topic only, never egress),
+  `ops/connect/table-events-s3-sink.json` (MSK Connect S3 Sink — primary), optional
+  `Arya.Archive/ArchiveConsumer.cs` (.NET consumer alternative), `ops/analytics/` (Glue/Athena
+  DDL + partition layout `dt=<date>/table_id=…`), `docs/analytics/event-archive.md` (schema +
+  query examples for the analytics team); tests in `Arya.Domain.Tests` (HandRevealed) and
+  `Arya.Integration.Tests` (archive round-trip if the .NET consumer is built).
+- **Approach:** A **dedicated consumer group** on `table.events` (own offset; cannot affect the
+  ledger/lobby/egress consumers or the turn path). Primary sink = **MSK Connect S3 Sink** →
+  Parquet partitioned by day + table; old partitions tier to Glacier. Emit `HandRevealed` at
+  showdown carrying the contesting seats' hole cards and the **raw shuffle seed** (post-hand
+  reveal of KTD-6's commitment) — on the audit topic only. Access to the archive (hole cards)
+  is restricted; the public egress (R7) is unchanged.
+- **Execution note:** Write the privacy test first — assert `HandRevealed` (and any hole card)
+  **never** appears on the public Redis egress / `TableView`, only on the audit stream.
+- **Test scenarios:**
+  - `HandRevealed` is emitted at showdown with the correct revealed hands + the raw seed;
+    seed matches `HandStarted`'s commitment (provably-fair reveal verifies).
+  - **Privacy (critical):** no hole card and no `HandRevealed` ever reaches the public egress
+    or `TableView`; they exist only on `table.events`.
+  - Consumer-group isolation: the archive reading slowly (or stopped) does not stall or
+    affect the ledger/lobby/egress consumers (independent offsets).
+  - Archive round-trip (if `.NET` consumer): events land in object storage (LocalStack/MinIO
+    Testcontainer), partitioned by day/table, immutable/append-only.
+  - Layout/schema: partition path + Parquet/Glue schema match the documented analytics contract.
+- **Verification:** every event is durably archived with full fidelity; hole cards never leak
+  to the public feed; the archive consumer never impacts money/lobby/egress paths.
+
 ---
 
 ## Scope Boundaries
@@ -411,12 +508,18 @@ Four phases, dependency-ordered, stable U-IDs.
 ### In scope (this plan — the full logic tier)
 Domain port (U2–U3), Orleans table grain + silo/cluster/persistence (U4–U5), Kafka command
 consumer + event egress (U6–U7), async Aurora ledger writer with the DB money anchor (U8),
-Redis lobby projection (U9), and recovery/one-writer/correctness integration gates (U10).
-Texas Hold'em sufficient to exercise the full bet path; play-money settlement flag.
+Redis lobby projection (U9), recovery/one-writer/correctness integration gates (U10), and the
+long-term event archive to a cold-storage data lake (U11). Texas Hold'em sufficient to exercise
+the full bet path; play-money settlement flag.
 
 ### Built behind this core as separate services (greenfield)
 Compliance / payments / KYC-AML / geolocation / fraud / responsible-gaming — the event schema
 and ledger expose the hooks; the services are out of scope.
+
+**Analytics is a consumer of the archive, not part of this plan.** U11 lands the immutable,
+full-fidelity event history in the data lake and documents its schema; the **table-health
+profiles, user-behavior models, and collusion/cheating-detection algorithms/dashboards the
+analytics team builds on top are out of scope** — this plan owns the data, not the models.
 
 ### Deferred for later
 - **Decoupled spectator fan-out tier** (the edge already isolates spectators; a seconds-delayed
@@ -460,8 +563,16 @@ and ledger expose the hooks; the services are out of scope.
   guard in review that no turn-path code path touches Aurora (R4).
 - **Replay non-determinism.** Seed-as-event (KTD-6) + idempotent apply keep reprocessing
   deterministic.
-- **External deps:** Kafka (MSK), Redis (sharded pub/sub + grain storage + lobby), Aurora MySQL
-  (ledger + Orleans membership). **.NET SDK + Docker** are prerequisites for build/Testcontainers.
+- **Archive privacy & retention (U11).** The audit archive is the one place hole cards persist
+  long-term (for collusion analysis) — it is **sensitive PII** and a regulatory data-retention
+  artifact. Mitigations: the public egress never carries hole cards (R7); archive access is
+  restricted/audited; retention + right-to-erasure handling are an explicit compliance decision
+  (per-jurisdiction); the archive consumer's lag must stay under the Kafka retention window or
+  events are lost before archival (monitor archive lag as a first-class alert).
+- **External deps:** Kafka (MSK + **MSK Connect** for the S3 archive sink), Redis (sharded
+  pub/sub + grain storage + lobby), Aurora MySQL (ledger + Orleans membership), **S3 (event
+  archive / data lake) + Glue/Athena** for analytics. **.NET SDK + Docker** are prerequisites
+  for build/Testcontainers.
 
 ---
 

@@ -1,0 +1,18 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Arya.Archive/Arya.Archive.csproj" />
+    <Project Path="src/Arya.Domain/Arya.Domain.csproj" />
+    <Project Path="src/Arya.Grains.Abstractions/Arya.Grains.Abstractions.csproj" />
+    <Project Path="src/Arya.Grains/Arya.Grains.csproj" />
+    <Project Path="src/Arya.Ledger/Arya.Ledger.csproj" />
+    <Project Path="src/Arya.Lobby/Arya.Lobby.csproj" />
+    <Project Path="src/Arya.Messaging/Arya.Messaging.csproj" />
+    <Project Path="src/Arya.Silo/Arya.Silo.csproj" />
+    <Project Path="src/Arya.Streaming/Arya.Streaming.csproj" />
+  </Folder>
+  <Folder Name="/test/">
+    <Project Path="test/Arya.Domain.Tests/Arya.Domain.Tests.csproj" />
+    <Project Path="test/Arya.Grains.Tests/Arya.Grains.Tests.csproj" />
+    <Project Path="test/Arya.Integration.Tests/Arya.Integration.Tests.csproj" />
+  </Folder>
+</Solution>
