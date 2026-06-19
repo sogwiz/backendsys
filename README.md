@@ -18,7 +18,14 @@ game-logic tier.
         ┌──────────────────┐      ┌──────────────────────────┐   ┌────┴─────────┐
         │ Kafka backbone   │ ───▶ │ C#/.NET + Orleans engine │──▶│ Redis 7      │
         │ table.commands   │      │ (authoritative, planned) │   │ sharded P/S  │
-        └──────────────────┘      └──────────────────────────┘   └──────────────┘
+        └──────────────────┘      └────────────┬─────────────┘   └──────────────┘
+                                  table.events │ (audit)
+                          ┌────────────────────┼────────────────────┐
+                          ▼                    ▼                    ▼
+                   Aurora ledger          Redis lobby        Event archive → S3 data lake
+                   (money)                (CQRS reads)       (audit history → analytics:
+                                                             table health, behavior,
+                                                             collusion detection)
 ```
 
 The edge holds **no game state and runs no poker logic** — it terminates `wss://`,
@@ -122,6 +129,10 @@ to multiple room members + release on disconnect).
 
 - ✅ **Edge gateway** — the three scaling moves, auth, rooms, Kafka ingress, Redis sharded
   egress, stub engine, tests.
-- ⏭️ **Logic tier (C#/.NET + Orleans)** — authoritative game engine: consume `table.commands`,
-  one grain per table, money correctness + ledger, publish updates to `updates:<table>`.
+- 🔧 **Logic tier (C#/.NET + Orleans, `engine/`)** — in progress: domain (cards/evaluator/
+  side-pots/hand FSM), `TableGrain`, and grain persistence are done (U1–U5); Kafka command
+  consumer, event egress, Aurora ledger, and Redis lobby are next (U6–U10). See
+  `docs/plans/2026-06-18-001-feat-arya-orleans-logic-tier-plan.md`.
+- ⏭️ **Event archive (U11)** — `table.events` → S3 data lake (full-fidelity audit history)
+  for analytics: table-health profiles, user behavior, collusion/cheating detection.
 - ⏭️ Spectator scale, deploy/drain, load/soak/chaos.
