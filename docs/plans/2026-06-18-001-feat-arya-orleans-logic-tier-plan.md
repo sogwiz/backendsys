@@ -122,9 +122,11 @@ relational write reintroduces exactly the turn-path DB contention this architect
 
 **KTD-4 — Kafka is ingress + audit, not the recovery path.** `table.commands` is the durable
 command ingress; the grain emits an immutable `table.events` stream for audit + downstream
-consumers (ledger writer, lobby, future spectators). Grain **recovery** is the Orleans
-snapshot (KTD-3), not Kafka replay — so recovery is near-constant-time and does not depend on
-retained event history.
+consumers (ledger writer, lobby, archiver, future spectators). Each is a **separate consumer
+group that receives the full stream** and selects client-side what it needs — Kafka has no
+per-subset subscription (see *Component topology*). Grain **recovery** is the Orleans snapshot
+(KTD-3), not Kafka replay — so recovery is near-constant-time and does not depend on retained
+event history.
 
 **KTD-5 — Money anchored below the runtime.** Aurora carries a `UNIQUE(stream_id, version)`
 constraint on every balance-affecting row, so a duplicate/zombie pot-award or settlement is
@@ -212,6 +214,21 @@ Glacier.
                                                             │  detection · provably-fair     │   its own offset)
                                                             └────────────────────────────────┘
 ```
+
+**Every consumer group reads the *entire* `table.events` stream.** Kafka delivers all records
+to each group — there is no server-side subscribe-to-a-subset. The consumers differ only in
+what they *do* with the stream: the **ledger writer filters to the money boundaries** it
+persists (hand-end payouts, leave settlements) and discards mid-hand events; the **lobby
+projector** keeps the metadata it needs; the **archiver keeps everything**. So "Aurora gets
+only money boundaries" means the ledger *persists* only boundaries — its consumer still *reads*
+the full stream and drops the rest (a cheap type check). Independent consumer groups have
+independent offsets, so one lagging or filtering never affects another.
+
+> *Escape hatch (only if measured):* if the ledger consumer's read-and-discard volume ever
+> costs too much at scale, split topics — keep `table.events` full (for the archiver/lobby) and
+> have the grain **also** emit a thin `table.settlements` topic carrying just the four
+> wallet-boundary events, which the ledger consumes directly. It adds a second produce on the
+> money path, so it is an optimization, not the default.
 
 ### Command lifecycle (persist-before-ack, KTD-2)
 
@@ -395,8 +412,10 @@ Four phases, dependency-ordered, stable U-IDs.
 ### Phase D — Money, read, recovery & gates
 
 ### U8. Aurora ledger writer (async, batched, idempotent) + DB money anchor
-- **Goal:** A consumer of `table.events` applies **batched boundary** writes to Aurora; never
-  on the turn path (R4). The schema is the **last line of money correctness** (R5, KTD-5).
+- **Goal:** A consumer **reads the full `table.events` stream** and applies **batched boundary**
+  writes to Aurora — filtering to money boundaries (hand-end payouts, leave settlements) and
+  discarding mid-hand events; never on the turn path (R4). The schema is the **last line of
+  money correctness** (R5, KTD-5).
 - **Requirements:** R4, R5, R6, R10.
 - **Dependencies:** U7.
 - **Files:** `Arya.Ledger/LedgerConsumer.cs` (Confluent.Kafka hosted service),
