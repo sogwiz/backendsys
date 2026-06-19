@@ -1,7 +1,7 @@
 ---
 title: "feat: arya poker C#/.NET + Orleans logic tier"
 type: feat
-status: active
+status: completed
 date: 2026-06-18
 origin: docs/brainstorms/2026-06-14-arya-poker-scale-architecture-requirements.md (superseded architecture); pivot decided in session 2026-06-18
 depth: deep
