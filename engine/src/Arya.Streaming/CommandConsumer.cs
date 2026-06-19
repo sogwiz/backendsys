@@ -1,5 +1,5 @@
 using Arya.Grains.Abstractions;
-using Confluent.Kafka;
+using Arya.Messaging;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -34,56 +34,9 @@ public sealed class CommandConsumer(
     /// <summary>The offset is committed for every outcome except a transient failure.</summary>
     public static bool ShouldCommit(RouteOutcome outcome) => outcome != RouteOutcome.Transient;
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        var config = new ConsumerConfig
-        {
-            BootstrapServers = options.BootstrapServers,
-            GroupId = options.GroupId,
-            EnableAutoCommit = false, // we commit only after the grain persists
-            AutoOffsetReset = AutoOffsetReset.Earliest,
-        };
-
-        using var consumer = new ConsumerBuilder<string, string>(config).Build();
-        consumer.Subscribe(options.Topic);
-        logger.LogInformation("Command consumer subscribed to {Topic} (group {GroupId})", options.Topic, options.GroupId);
-
-        try
-        {
-            while (!stoppingToken.IsCancellationRequested)
-            {
-                ConsumeResult<string, string> result;
-                try
-                {
-                    result = consumer.Consume(stoppingToken);
-                }
-                catch (OperationCanceledException)
-                {
-                    break;
-                }
-
-                if (result?.Message is null)
-                {
-                    continue;
-                }
-
-                var outcome = await _router.Route(result.Message.Key, result.Message.Value);
-
-                if (ShouldCommit(outcome))
-                {
-                    consumer.Commit(result);
-                }
-                else
-                {
-                    // Uncommitted: rewind so the same offset re-delivers, after a short backoff.
-                    consumer.Seek(result.TopicPartitionOffset);
-                    await Task.Delay(options.TransientBackoff, stoppingToken);
-                }
-            }
-        }
-        finally
-        {
-            consumer.Close();
-        }
-    }
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+        KafkaConsumerLoop.Run(
+            options.BootstrapServers, options.Topic, options.GroupId, options.TransientBackoff,
+            async (result, _) => ShouldCommit(await _router.Route(result.Message.Key, result.Message.Value)),
+            logger, stoppingToken);
 }

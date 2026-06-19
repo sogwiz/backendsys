@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Arya.Grains.Abstractions\Arya.Grains.Abstractions.csproj" />
+    <ProjectReference Include="..\Arya.Messaging\Arya.Messaging.csproj" />
   </ItemGroup>
 
   <PropertyGroup>

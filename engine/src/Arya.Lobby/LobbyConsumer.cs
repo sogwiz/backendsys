@@ -1,4 +1,4 @@
-using Confluent.Kafka;
+using Arya.Messaging;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -24,55 +24,10 @@ public sealed class LobbyConsumer(
     LobbyConsumerOptions options,
     ILogger<LobbyConsumer> logger) : BackgroundService
 {
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        var config = new ConsumerConfig
-        {
-            BootstrapServers = options.BootstrapServers,
-            GroupId = options.GroupId,
-            EnableAutoCommit = false,
-            AutoOffsetReset = AutoOffsetReset.Earliest,
-        };
-
-        using var consumer = new ConsumerBuilder<string, string>(config).Build();
-        consumer.Subscribe(options.Topic);
-        logger.LogInformation("Lobby consumer subscribed to {Topic} (group {GroupId})", options.Topic, options.GroupId);
-
-        try
-        {
-            while (!stoppingToken.IsCancellationRequested)
-            {
-                ConsumeResult<string, string> result;
-                try
-                {
-                    result = consumer.Consume(stoppingToken);
-                }
-                catch (OperationCanceledException)
-                {
-                    break;
-                }
-
-                if (result?.Message is null)
-                {
-                    continue;
-                }
-
-                try
-                {
-                    await projector.Project(result.Message.Value, stoppingToken);
-                    consumer.Commit(result);
-                }
-                catch (Exception ex)
-                {
-                    logger.LogError(ex, "Transient lobby projection failure — will reprocess");
-                    consumer.Seek(result.TopicPartitionOffset);
-                    await Task.Delay(options.TransientBackoff, stoppingToken);
-                }
-            }
-        }
-        finally
-        {
-            consumer.Close();
-        }
-    }
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+        KafkaConsumerLoop.Run(
+            options.BootstrapServers, options.Topic, options.GroupId, options.TransientBackoff,
+            // a throwing projection rewinds; re-applied status/players/hand are idempotent (a re-applied pot is negligible skew)
+            async (result, ct) => { await projector.Project(result.Message.Value, ct); return true; },
+            logger, stoppingToken);
 }
