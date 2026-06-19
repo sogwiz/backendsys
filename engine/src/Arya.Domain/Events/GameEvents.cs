@@ -35,7 +35,13 @@ public sealed record PlayerRaised(int Seat, int To) : IGameEvent;
 
 public sealed record StreetDealt(Phase Phase, IReadOnlyList<Card> Cards) : IGameEvent;
 
-public sealed record PotAwarded(int Seat, int Amount, bool Uncontested) : IGameEvent;
+/// <summary>
+/// A pot (or side pot) paid to a seat — a wallet-boundary money event the ledger
+/// (U8) credits. <see cref="UserId"/> identifies the wallet (resolved from the
+/// seated player); each award is its own event with its own stream version, so
+/// the ledger's UNIQUE(stream_id, version) anchor maps one credit per version.
+/// </summary>
+public sealed record PotAwarded(int Seat, string? UserId, int Amount, bool Uncontested) : IGameEvent;
 
 public sealed record HandEnded(HandResults Results) : IGameEvent;
 

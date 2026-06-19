@@ -23,6 +23,12 @@
 
     <!-- Orleans in-memory test cluster (U4 grain tests) -->
     <PackageVersion Include="Microsoft.Orleans.TestingHost" Version="10.2.0" />
+    <!-- Ledger tests: in-process SQLite (Docker-free money-anchor verification) +
+         a Docker-gated MySQL Testcontainer for the production dialect (U8). -->
+    <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.9" />
+    <!-- Override the transitive native lib (2.1.11 has CVE GHSA-2m69-gcr7-jv3q); patched in 3.0.x. -->
+    <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.3" />
+    <PackageVersion Include="Testcontainers.MySql" Version="4.12.0" />
 
     <!-- Test (versions from `dotnet new xunit` on SDK 10) -->
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />

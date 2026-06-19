@@ -1,10 +1,12 @@
 using System.Data.Common;
 using Arya.Grains;
 using Arya.Grains.Abstractions;
+using Arya.Ledger;
 using Arya.Streaming;
 using Confluent.Kafka;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using MySqlConnector;
 using StackExchange.Redis;
 
 // arya poker — Orleans logic-tier silo host.
@@ -72,6 +74,19 @@ if (infra)
         GroupId = Environment.GetEnvironmentVariable("KAFKA_GROUP_ID") ?? "arya-engine",
     });
     builder.Services.AddHostedService<CommandConsumer>();
+
+    // Aurora ledger writer + consumer (U8) — async, off the turn path.
+    bool playMoney = Environment.GetEnvironmentVariable("PLAY_MONEY") == "1";
+    ISettlement settlement = playMoney ? new PlayMoneySettlement() : new RealSettlement();
+    builder.Services.AddSingleton(new LedgerWriter(() => new MySqlConnection(mysqlConn), settlement));
+    builder.Services.AddSingleton<LedgerEventRouter>();
+    builder.Services.AddSingleton(new LedgerConsumerOptions
+    {
+        BootstrapServers = kafkaBrokers,
+        Topic = Environment.GetEnvironmentVariable("KAFKA_EVENTS_TOPIC") ?? "table.events",
+        GroupId = Environment.GetEnvironmentVariable("KAFKA_LEDGER_GROUP_ID") ?? "arya-ledger",
+    });
+    builder.Services.AddHostedService<LedgerConsumer>();
 }
 else
 {
@@ -80,4 +95,13 @@ else
 }
 
 using var host = builder.Build();
+
+if (infra)
+{
+    // Ensure the ledger schema exists (Aurora migrations are an ops concern in prod).
+    await using var conn = new MySqlConnection(mysqlConn);
+    await conn.OpenAsync();
+    await LedgerSchema.EnsureCreatedAsync(conn);
+}
+
 await host.RunAsync();

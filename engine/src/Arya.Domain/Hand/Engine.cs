@@ -254,7 +254,16 @@ public static class Engine
 
         var results = new HandResults(awards, pots);
         s = s with { Players = players, Phase = Phase.HandOver, ToAct = null, Pots = pots, Results = results };
-        return (s, [new HandEnded(results)]);
+
+        // One PotAwarded per winning seat (ledger credits, KTD-5/U8) + the HandEnded summary.
+        var events = new List<IGameEvent>();
+        foreach (var (seat, chips) in awards.OrderBy(kv => kv.Key))
+        {
+            events.Add(new PotAwarded(seat, players[seat].UserId, chips, Uncontested: false));
+        }
+
+        events.Add(new HandEnded(results));
+        return (s, events);
     }
 
     private static (TableState, List<IGameEvent>) AwardUncontested(TableState s)
@@ -268,7 +277,7 @@ public static class Engine
 
         return (awarded,
         [
-            new PotAwarded(winner.Seat, total, Uncontested: true),
+            new PotAwarded(winner.Seat, winner.UserId, total, Uncontested: true),
             new HandEnded(results),
         ]);
     }
