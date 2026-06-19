@@ -2,6 +2,7 @@ using System.Data.Common;
 using Arya.Grains;
 using Arya.Grains.Abstractions;
 using Arya.Ledger;
+using Arya.Lobby;
 using Arya.Streaming;
 using Confluent.Kafka;
 using Microsoft.Extensions.DependencyInjection;
@@ -87,6 +88,18 @@ if (infra)
         GroupId = Environment.GetEnvironmentVariable("KAFKA_LEDGER_GROUP_ID") ?? "arya-ledger",
     });
     builder.Services.AddHostedService<LedgerConsumer>();
+
+    // Redis lobby CQRS projection (U9) — read model fed by table.events.
+    builder.Services.AddSingleton<ILobbyStore, RedisLobbyStore>();
+    builder.Services.AddSingleton<LobbyProjector>();
+    builder.Services.AddSingleton<LobbyReadApi>();
+    builder.Services.AddSingleton(new LobbyConsumerOptions
+    {
+        BootstrapServers = kafkaBrokers,
+        Topic = Environment.GetEnvironmentVariable("KAFKA_EVENTS_TOPIC") ?? "table.events",
+        GroupId = Environment.GetEnvironmentVariable("KAFKA_LOBBY_GROUP_ID") ?? "arya-lobby",
+    });
+    builder.Services.AddHostedService<LobbyConsumer>();
 }
 else
 {
