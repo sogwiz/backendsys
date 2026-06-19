@@ -1,4 +1,5 @@
 using System.Data.Common;
+using Arya.Archive;
 using Arya.Grains;
 using Arya.Grains.Abstractions;
 using Arya.Ledger;
@@ -100,6 +101,23 @@ if (infra)
         GroupId = Environment.GetEnvironmentVariable("KAFKA_LOBBY_GROUP_ID") ?? "arya-lobby",
     });
     builder.Services.AddHostedService<LobbyConsumer>();
+
+    // Long-term event archive (U11) — OPT-IN .NET consumer; the PRIMARY production
+    // path is the managed MSK Connect S3 Sink (ops/connect/), so enable only one to
+    // avoid double-archiving. Its own consumer group => independent offsets, can't
+    // stall the ledger/lobby/egress consumers.
+    if (Environment.GetEnvironmentVariable("ARCHIVE_DOTNET") == "1")
+    {
+        string archiveDir = Environment.GetEnvironmentVariable("ARCHIVE_DIR") ?? "arya-archive";
+        builder.Services.AddSingleton<IArchiveSink>(new FileSystemArchiveSink(archiveDir));
+        builder.Services.AddSingleton(new ArchiveConsumerOptions
+        {
+            BootstrapServers = kafkaBrokers,
+            Topic = Environment.GetEnvironmentVariable("KAFKA_EVENTS_TOPIC") ?? "table.events",
+            GroupId = Environment.GetEnvironmentVariable("KAFKA_ARCHIVE_GROUP_ID") ?? "arya-archive",
+        });
+        builder.Services.AddHostedService<ArchiveConsumer>();
+    }
 }
 else
 {

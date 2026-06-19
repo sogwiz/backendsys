@@ -13,6 +13,7 @@
     <ProjectReference Include="..\Arya.Streaming\Arya.Streaming.csproj" />
     <ProjectReference Include="..\Arya.Ledger\Arya.Ledger.csproj" />
     <ProjectReference Include="..\Arya.Lobby\Arya.Lobby.csproj" />
+    <ProjectReference Include="..\Arya.Archive\Arya.Archive.csproj" />
   </ItemGroup>
 
   <PropertyGroup>

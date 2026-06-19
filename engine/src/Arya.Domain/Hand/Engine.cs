@@ -255,8 +255,15 @@ public static class Engine
         var results = new HandResults(awards, pots);
         s = s with { Players = players, Phase = Phase.HandOver, ToAct = null, Pots = pots, Results = results };
 
+        // Showdown reveal (U11): the contesting seats' hole cards + the raw seed,
+        // for the audit archive only (R7/R12) — egress never sees this event.
+        var revealed = s.InHand
+            .OrderBy(p => p.Seat)
+            .Select(p => new RevealedHand(p.Seat, p.UserId, p.Hole))
+            .ToList();
+        var events = new List<IGameEvent> { new HandRevealed(revealed, s.Seed) };
+
         // One PotAwarded per winning seat (ledger credits, KTD-5/U8) + the HandEnded summary.
-        var events = new List<IGameEvent>();
         foreach (var (seat, chips) in awards.OrderBy(kv => kv.Key))
         {
             events.Add(new PotAwarded(seat, players[seat].UserId, chips, Uncontested: false));

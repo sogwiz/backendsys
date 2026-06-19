@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/Arya.Archive/Arya.Archive.csproj" />
     <Project Path="src/Arya.Domain/Arya.Domain.csproj" />
     <Project Path="src/Arya.Grains.Abstractions/Arya.Grains.Abstractions.csproj" />
     <Project Path="src/Arya.Grains/Arya.Grains.csproj" />

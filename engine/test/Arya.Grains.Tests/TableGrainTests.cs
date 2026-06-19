@@ -1,3 +1,4 @@
+using Arya.Domain.Events;
 using Arya.Domain.Hand;
 using Arya.Grains.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
@@ -161,6 +162,48 @@ public sealed class TableGrainTests(ClusterFixture fixture) : IClassFixture<Clus
             if (hand < 4)
             {
                 Assert.True((await g.StartHand()).Ok);
+            }
+        }
+    }
+
+    // drive every seat to check/call down to a real river showdown (nobody folds)
+    private async Task PlayDownToShowdown(ITableGrain g)
+    {
+        var v = await g.GetView();
+        int guard = 0;
+        while (v.Phase != Phase.HandOver && guard++ < 60)
+        {
+            int seat = v.ToAct!.Value;
+            var sv = v.Seats.First(x => x.Seat == seat);
+            var type = v.CurrentBet - sv.CommittedRound > 0 ? ActionType.Call : ActionType.Check;
+            await g.Apply(Action(User(seat), type, actionId: $"sd{guard}"));
+            v = await g.GetView();
+        }
+
+        Assert.Equal(Phase.HandOver, v.Phase);
+    }
+
+    [Fact]
+    public async Task HoleCards_RevealedAtShowdown_ReachTheAuditStreamButNeverThePublicView()
+    {
+        var g = await ThreeHandedDealt("t_reveal");
+        await PlayDownToShowdown(g);
+
+        var batches = RecordingTableEgress.For("t_reveal");
+
+        // audit: the reveal IS on table.events, carrying real hole cards (for the archive/R12)
+        var revealed = batches.SelectMany(b => b.Events).OfType<HandRevealed>().Single();
+        Assert.NotEmpty(revealed.Hands);
+        Assert.All(revealed.Hands, h => Assert.Equal(2, h.Hole.Count));
+
+        // privacy (R7): TableView.Board is the view's ONLY card surface (SeatView carries
+        // none), so no revealed hole card may appear in any published view's board.
+        var holeCards = revealed.Hands.SelectMany(h => h.Hole).Select(c => c.ToString()).ToList();
+        foreach (var b in batches)
+        {
+            foreach (var hc in holeCards)
+            {
+                Assert.DoesNotContain(hc, b.View.Board);
             }
         }
     }

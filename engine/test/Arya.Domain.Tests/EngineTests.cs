@@ -214,4 +214,45 @@ public class EngineTests
         Assert.Equal(140, Seat(s, 1).Stack); // side pot 70*2
         Assert.Equal(0, Seat(s, 2).Stack);
     }
+
+    // ── showdown reveal (U11: provably-fair + audit fidelity) ──────────
+    // Nobody folds — every seat checks/calls down to a real river showdown.
+    private static (TableState State, List<IGameEvent> Events) PlayDownToShowdown(TableState start)
+    {
+        var all = new List<IGameEvent>();
+        var s = start;
+        while (s.Phase != Phase.HandOver)
+        {
+            int seat = s.ToAct!.Value;
+            var type = s.ToCall(seat) > 0 ? ActionType.Call : ActionType.Check;
+            var r = Engine.ApplyAction(s, new PlayerAction(seat, type));
+            Assert.True(r.IsOk, $"action rejected: {r.Error}");
+            all.AddRange(r.Events);
+            s = r.State!;
+        }
+
+        return (s, all);
+    }
+
+    [Fact]
+    public void Showdown_EmitsHandRevealed_WithContestingHands_AndSeedThatOpensTheCommitment()
+    {
+        byte[] seed = [7, 7, 7, 42];
+        var start = Engine.StartHand(Table([200, 200]), seed);
+        var commitment = start.Events.OfType<HandStarted>().Single().SeedCommitment;
+
+        var (s, events) = PlayDownToShowdown(start.State!);
+
+        Assert.Equal(Phase.HandOver, s.Phase);
+        var revealed = events.OfType<HandRevealed>().Single();
+
+        // both heads-up players checked/called down — both reveal two hole cards
+        Assert.Equal(2, revealed.Hands.Count);
+        Assert.All(revealed.Hands, h => Assert.Equal(2, h.Hole.Count));
+
+        // the raw seed is revealed and opens the HandStarted commitment (provably fair)
+        Assert.NotNull(revealed.Seed);
+        Assert.True(revealed.Seed!.SequenceEqual(seed));
+        Assert.True(Shuffle.Commitment(revealed.Seed).SequenceEqual(commitment));
+    }
 }
