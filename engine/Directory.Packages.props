@@ -7,6 +7,13 @@
     <!-- Orleans 10.x — aligned with the .NET 10 runtime. -->
     <PackageVersion Include="Microsoft.Orleans.Sdk" Version="10.2.0" />
     <PackageVersion Include="Microsoft.Orleans.Server" Version="10.2.0" />
+    <!-- Silo-side runtime — the grain impl uses the persistence facet (IPersistentState). -->
+    <PackageVersion Include="Microsoft.Orleans.Runtime" Version="10.2.0" />
+    <!-- Production silo: Redis grain persistence (turn path off the DB, KTD-3) +
+         ADO.NET (Aurora MySQL) clustering/membership (KTD-8). Infra mode only. -->
+    <PackageVersion Include="Microsoft.Orleans.Persistence.Redis" Version="10.2.0" />
+    <PackageVersion Include="Microsoft.Orleans.Clustering.AdoNet" Version="10.2.0" />
+    <PackageVersion Include="MySqlConnector" Version="2.6.0" />
 
     <!-- Streaming + cache -->
     <PackageVersion Include="Confluent.Kafka" Version="2.14.2" />

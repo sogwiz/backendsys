@@ -2,6 +2,8 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Orleans.Sdk" />
+    <!-- Persistence facet (IPersistentState / [PersistentState]) — silo-side runtime. -->
+    <PackageReference Include="Microsoft.Orleans.Runtime" />
   </ItemGroup>
 
   <ItemGroup>

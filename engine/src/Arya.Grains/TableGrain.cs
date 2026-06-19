@@ -1,5 +1,6 @@
 using Arya.Domain.Hand;
 using Arya.Grains.Abstractions;
+using Orleans.Runtime;
 
 namespace Arya.Grains;
 
@@ -12,24 +13,31 @@ namespace Arya.Grains;
 /// Idempotency (KTD-7) is inherent: the engine dedupes on
 /// <see cref="PlayerAction.ActionId"/> via <see cref="TableState.AppliedActions"/>.
 ///
-/// U5 adds Redis grain persistence (persist-before-ack). U7 produces the engine's
-/// events to Kafka (audit) + Redis egress.
+/// Persistence (U5, KTD-3): every safe mutation snapshots the state via
+/// <c>WriteStateAsync</c> **before** the call returns — persist-before-ack (R2).
+/// On activation the grain restores its last snapshot (R3); recovery is the
+/// snapshot, not Kafka replay (Kafka is audit). U7 produces the engine's events
+/// to Kafka (audit) + Redis egress.
 /// </summary>
-public sealed class TableGrain : Grain, ITableGrain
+public sealed class TableGrain(
+    [PersistentState("table", "tableStore")] IPersistentState<TableSnapshot> store)
+    : Grain, ITableGrain
 {
     private TableState _state = null!;
 
     public override Task OnActivateAsync(CancellationToken cancellationToken)
     {
-        _state = TableState.New(this.GetPrimaryKeyString());
+        _state = store.State.Json is { } json
+            ? TableStateCodec.Deserialize(json)
+            : TableState.New(this.GetPrimaryKeyString());
         return Task.CompletedTask;
     }
 
-    public Task<JoinResult> Join(string userId, int seat, int stack)
+    public async Task<JoinResult> Join(string userId, int seat, int stack)
     {
         if (_state.Players.ContainsKey(seat))
         {
-            return Task.FromResult(new JoinResult(false, "seat_taken"));
+            return new JoinResult(false, "seat_taken");
         }
 
         var players = new Dictionary<int, Player>(_state.Players)
@@ -43,37 +51,47 @@ public sealed class TableGrain : Grain, ITableGrain
                 Status = PlayerStatus.SittingOut,
             },
         };
-        _state = _state with { Players = players };
-        return Task.FromResult(new JoinResult(true, null));
+        await Commit(_state with { Players = players });
+        return new JoinResult(true, null);
     }
 
-    public Task<ApplyResult> StartHand()
+    public async Task<ApplyResult> StartHand()
     {
         var result = Engine.StartHand(_state);
         if (!result.IsOk)
         {
-            return Task.FromResult(new ApplyResult(false, result.Error, null));
+            return new ApplyResult(false, result.Error, null);
         }
 
-        _state = result.State!;
-        return Task.FromResult(new ApplyResult(true, null, View()));
+        await Commit(result.State!);
+        return new ApplyResult(true, null, View());
     }
 
-    public Task<ApplyResult> Apply(ActionCommand command)
+    public async Task<ApplyResult> Apply(ActionCommand command)
     {
         var action = new PlayerAction(command.Seat, command.Type, command.Amount, command.ActionId);
         var result = Engine.ApplyAction(_state, action);
         if (!result.IsOk)
         {
-            return Task.FromResult(new ApplyResult(false, result.Error, null));
+            return new ApplyResult(false, result.Error, null);
         }
 
-        _state = result.State!;
+        await Commit(result.State!); // persist-before-ack (KTD-2)
         // U7: produce result.Events to Kafka (audit topic) + Redis sharded egress here.
-        return Task.FromResult(new ApplyResult(true, null, View()));
+        return new ApplyResult(true, null, View());
     }
 
     public Task<TableView> GetView() => Task.FromResult(View());
+
+    // Persist the candidate snapshot FIRST, then advance in-RAM state — so a
+    // storage failure leaves the activation consistent with the durable snapshot
+    // (the command reprocesses cleanly) rather than acked-but-not-durable (R2).
+    private async Task Commit(TableState candidate)
+    {
+        store.State.Json = TableStateCodec.Serialize(candidate);
+        await store.WriteStateAsync();
+        _state = candidate;
+    }
 
     private TableView View() => TableViewMapper.ToView(_state);
 }

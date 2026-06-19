@@ -1,5 +1,6 @@
 using Arya.Domain.Hand;
 using Arya.Grains.Abstractions;
+using Orleans.Hosting;
 using Orleans.TestingHost;
 
 namespace Arya.Grains.Tests;
@@ -10,11 +11,20 @@ public sealed class ClusterFixture : IDisposable
 
     public ClusterFixture()
     {
-        Cluster = new TestClusterBuilder().Build();
+        var builder = new TestClusterBuilder();
+        builder.AddSiloBuilderConfigurator<SiloConfigurator>();
+        Cluster = builder.Build();
         Cluster.Deploy();
     }
 
     public void Dispose() => Cluster.StopAllSilos();
+
+    // The grain persists to a "tableStore" provider; in tests it is in-memory
+    // grain storage, which survives grain deactivation (so reactivation restores).
+    private sealed class SiloConfigurator : ISiloConfigurator
+    {
+        public void Configure(ISiloBuilder siloBuilder) => siloBuilder.AddMemoryGrainStorage("tableStore");
+    }
 }
 
 public sealed class TableGrainTests(ClusterFixture fixture) : IClassFixture<ClusterFixture>
