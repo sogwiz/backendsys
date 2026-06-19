@@ -12,6 +12,9 @@
     <PackageVersion Include="Confluent.Kafka" Version="2.14.2" />
     <PackageVersion Include="StackExchange.Redis" Version="3.0.0" />
 
+    <!-- Orleans in-memory test cluster (U4 grain tests) -->
+    <PackageVersion Include="Microsoft.Orleans.TestingHost" Version="10.2.0" />
+
     <!-- Test (versions from `dotnet new xunit` on SDK 10) -->
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageVersion Include="xunit" Version="2.9.3" />

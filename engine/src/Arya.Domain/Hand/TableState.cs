@@ -29,6 +29,9 @@ public sealed record Player
     public required int Id { get; init; }
     public required int Seat { get; init; }
     public required int Stack { get; init; }
+
+    /// <summary>Authenticated user identity (set when the grain seats the player); null in pure-domain tests.</summary>
+    public string? UserId { get; init; }
     public PlayerStatus Status { get; init; } = PlayerStatus.Active;
     public int CommittedTotal { get; init; }
     public int CommittedRound { get; init; }

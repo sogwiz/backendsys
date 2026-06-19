@@ -10,6 +10,7 @@
   <ItemGroup>
     <PackageReference Include="coverlet.collector" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Microsoft.Orleans.TestingHost" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
   </ItemGroup>
@@ -20,6 +21,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Arya.Grains\Arya.Grains.csproj" />
+    <ProjectReference Include="..\..\src\Arya.Grains.Abstractions\Arya.Grains.Abstractions.csproj" />
   </ItemGroup>
 
 </Project>

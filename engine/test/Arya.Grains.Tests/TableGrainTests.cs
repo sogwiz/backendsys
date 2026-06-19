@@ -1,0 +1,123 @@
+using Arya.Domain.Hand;
+using Arya.Grains.Abstractions;
+using Orleans.TestingHost;
+
+namespace Arya.Grains.Tests;
+
+public sealed class ClusterFixture : IDisposable
+{
+    public TestCluster Cluster { get; }
+
+    public ClusterFixture()
+    {
+        Cluster = new TestClusterBuilder().Build();
+        Cluster.Deploy();
+    }
+
+    public void Dispose() => Cluster.StopAllSilos();
+}
+
+public sealed class TableGrainTests(ClusterFixture fixture) : IClassFixture<ClusterFixture>
+{
+    private ITableGrain Grain(string id) => fixture.Cluster.GrainFactory.GetGrain<ITableGrain>(id);
+
+    private static ActionCommand Action(int seat, ActionType type, int? amount = null, string? actionId = null) =>
+        new() { Seat = seat, Type = type, Amount = amount, ActionId = actionId };
+
+    private async Task<ITableGrain> ThreeHandedDealt(string id)
+    {
+        var g = Grain(id);
+        Assert.True((await g.Join("alice", 0, 200)).Ok);
+        Assert.True((await g.Join("bob", 1, 200)).Ok);
+        Assert.True((await g.Join("carol", 2, 200)).Ok);
+        Assert.True((await g.StartHand()).Ok);
+        return g;
+    }
+
+    [Fact]
+    public async Task Join_ThenStartHand_ThenAction_AdvancesTurn()
+    {
+        var g = await ThreeHandedDealt("t_flow");
+        var view = await g.GetView();
+        Assert.Equal(Phase.Preflop, view.Phase);
+        int actor = view.ToAct!.Value;
+
+        var result = await g.Apply(Action(actor, ActionType.Call, actionId: "a1"));
+
+        Assert.True(result.Ok);
+        Assert.NotEqual(actor, result.View!.ToAct);
+    }
+
+    [Fact]
+    public async Task OutOfTurnAction_IsRejected()
+    {
+        var g = await ThreeHandedDealt("t_oot");
+        int actor = (await g.GetView()).ToAct!.Value;
+        int notOnClock = Enumerable.Range(0, 3).First(s => s != actor);
+
+        var result = await g.Apply(Action(notOnClock, ActionType.Call));
+
+        Assert.False(result.Ok);
+        Assert.Equal("OutOfTurn", result.Error);
+    }
+
+    [Fact]
+    public async Task DuplicateActionId_IsANoOp()
+    {
+        var g = await ThreeHandedDealt("t_dup");
+        int actor = (await g.GetView()).ToAct!.Value;
+
+        var first = await g.Apply(Action(actor, ActionType.Call, actionId: "dup"));
+        var afterFirst = first.View!.ToAct;
+
+        var replay = await g.Apply(Action(actor, ActionType.Call, actionId: "dup"));
+
+        Assert.True(replay.Ok); // dedupe short-circuits before the out-of-turn check
+        Assert.Equal(afterFirst, replay.View!.ToAct); // state unchanged
+    }
+
+    [Fact]
+    public async Task SingleActivationPerTableId_TwoRefsShareState()
+    {
+        var a = Grain("t_single");
+        var b = Grain("t_single"); // same key -> same activation
+
+        Assert.True((await a.Join("zoe", 0, 200)).Ok);
+
+        var view = await b.GetView();
+        Assert.Contains(view.Seats, s => s.Seat == 0 && s.UserId == "zoe");
+    }
+
+    [Fact]
+    public async Task PublicView_ExposesSharedBoardButNoHoleCards()
+    {
+        var g = await ThreeHandedDealt("t_view");
+
+        // preflop: no community cards yet
+        Assert.Empty((await g.GetView()).Board);
+
+        // limp to the flop
+        var v = await g.GetView();
+        await g.Apply(Action(v.ToAct!.Value, ActionType.Call, actionId: "c0"));
+        v = await g.GetView();
+        await g.Apply(Action(v.ToAct!.Value, ActionType.Call, actionId: "c1"));
+        v = await g.GetView();
+        await g.Apply(Action(v.ToAct!.Value, ActionType.Check, actionId: "c2"));
+
+        var flop = await g.GetView();
+        Assert.Equal(Phase.Flop, flop.Phase);
+        Assert.Equal(3, flop.Board.Count); // the shared board is public...
+        // ...and SeatView carries stacks/status but structurally no hole cards (R7).
+        Assert.All(flop.Seats, s => Assert.True(s.Stack >= 0));
+    }
+
+    [Fact]
+    public async Task SeatTaken_IsRejected()
+    {
+        var g = Grain("t_seat");
+        Assert.True((await g.Join("a", 0, 200)).Ok);
+        var dup = await g.Join("b", 0, 200);
+        Assert.False(dup.Ok);
+        Assert.Equal("seat_taken", dup.Error);
+    }
+}
