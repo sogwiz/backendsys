@@ -69,7 +69,15 @@ public sealed class TableGrain(
 
     public async Task<ApplyResult> Apply(ActionCommand command)
     {
-        var action = new PlayerAction(command.Seat, command.Type, command.Amount, command.ActionId);
+        // Resolve the acting seat from the authenticated user — never trust a
+        // client-supplied seat (a player must not be able to act for another).
+        var seat = _state.Players.Values.FirstOrDefault(p => p.UserId == command.UserId)?.Seat;
+        if (seat is null)
+        {
+            return new ApplyResult(false, "not_seated", null);
+        }
+
+        var action = new PlayerAction(seat.Value, command.Type, command.Amount, command.ActionId);
         var result = Engine.ApplyAction(_state, action);
         if (!result.IsOk)
         {

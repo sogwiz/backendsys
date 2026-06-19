@@ -31,8 +31,11 @@ public sealed class TableGrainTests(ClusterFixture fixture) : IClassFixture<Clus
 {
     private ITableGrain Grain(string id) => fixture.Cluster.GrainFactory.GetGrain<ITableGrain>(id);
 
-    private static ActionCommand Action(int seat, ActionType type, int? amount = null, string? actionId = null) =>
-        new() { Seat = seat, Type = type, Amount = amount, ActionId = actionId };
+    private static ActionCommand Action(string userId, ActionType type, int? amount = null, string? actionId = null) =>
+        new() { UserId = userId, Type = type, Amount = amount, ActionId = actionId };
+
+    // ThreeHandedDealt seats alice@0, bob@1, carol@2 — map a seat back to its user.
+    private static string User(int seat) => new[] { "alice", "bob", "carol" }[seat];
 
     private async Task<ITableGrain> ThreeHandedDealt(string id)
     {
@@ -52,7 +55,7 @@ public sealed class TableGrainTests(ClusterFixture fixture) : IClassFixture<Clus
         Assert.Equal(Phase.Preflop, view.Phase);
         int actor = view.ToAct!.Value;
 
-        var result = await g.Apply(Action(actor, ActionType.Call, actionId: "a1"));
+        var result = await g.Apply(Action(User(actor), ActionType.Call, actionId: "a1"));
 
         Assert.True(result.Ok);
         Assert.NotEqual(actor, result.View!.ToAct);
@@ -65,7 +68,7 @@ public sealed class TableGrainTests(ClusterFixture fixture) : IClassFixture<Clus
         int actor = (await g.GetView()).ToAct!.Value;
         int notOnClock = Enumerable.Range(0, 3).First(s => s != actor);
 
-        var result = await g.Apply(Action(notOnClock, ActionType.Call));
+        var result = await g.Apply(Action(User(notOnClock), ActionType.Call));
 
         Assert.False(result.Ok);
         Assert.Equal("OutOfTurn", result.Error);
@@ -77,10 +80,10 @@ public sealed class TableGrainTests(ClusterFixture fixture) : IClassFixture<Clus
         var g = await ThreeHandedDealt("t_dup");
         int actor = (await g.GetView()).ToAct!.Value;
 
-        var first = await g.Apply(Action(actor, ActionType.Call, actionId: "dup"));
+        var first = await g.Apply(Action(User(actor), ActionType.Call, actionId: "dup"));
         var afterFirst = first.View!.ToAct;
 
-        var replay = await g.Apply(Action(actor, ActionType.Call, actionId: "dup"));
+        var replay = await g.Apply(Action(User(actor), ActionType.Call, actionId: "dup"));
 
         Assert.True(replay.Ok); // dedupe short-circuits before the out-of-turn check
         Assert.Equal(afterFirst, replay.View!.ToAct); // state unchanged
@@ -108,11 +111,11 @@ public sealed class TableGrainTests(ClusterFixture fixture) : IClassFixture<Clus
 
         // limp to the flop
         var v = await g.GetView();
-        await g.Apply(Action(v.ToAct!.Value, ActionType.Call, actionId: "c0"));
+        await g.Apply(Action(User(v.ToAct!.Value), ActionType.Call, actionId: "c0"));
         v = await g.GetView();
-        await g.Apply(Action(v.ToAct!.Value, ActionType.Call, actionId: "c1"));
+        await g.Apply(Action(User(v.ToAct!.Value), ActionType.Call, actionId: "c1"));
         v = await g.GetView();
-        await g.Apply(Action(v.ToAct!.Value, ActionType.Check, actionId: "c2"));
+        await g.Apply(Action(User(v.ToAct!.Value), ActionType.Check, actionId: "c2"));
 
         var flop = await g.GetView();
         Assert.Equal(Phase.Flop, flop.Phase);
@@ -129,5 +132,16 @@ public sealed class TableGrainTests(ClusterFixture fixture) : IClassFixture<Clus
         var dup = await g.Join("b", 0, 200);
         Assert.False(dup.Ok);
         Assert.Equal("seat_taken", dup.Error);
+    }
+
+    [Fact]
+    public async Task ActionFromAUserNotSeated_IsRejected()
+    {
+        var g = await ThreeHandedDealt("t_intruder");
+        // "mallory" never joined — the grain resolves no seat for her and rejects,
+        // so a client cannot act for a seat that isn't theirs.
+        var result = await g.Apply(Action("mallory", ActionType.Call, actionId: "x"));
+        Assert.False(result.Ok);
+        Assert.Equal("not_seated", result.Error);
     }
 }

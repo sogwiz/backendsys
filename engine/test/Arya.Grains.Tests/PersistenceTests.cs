@@ -14,8 +14,11 @@ public sealed class PersistenceTests(ClusterFixture fixture) : IClassFixture<Clu
 {
     private ITableGrain Grain(string id) => fixture.Cluster.GrainFactory.GetGrain<ITableGrain>(id);
 
-    private static ActionCommand Action(int seat, ActionType type, string? actionId = null) =>
-        new() { Seat = seat, Type = type, ActionId = actionId };
+    private static ActionCommand Action(string userId, ActionType type, string? actionId = null) =>
+        new() { UserId = userId, Type = type, ActionId = actionId };
+
+    // Dealt() seats alice@0, bob@1, carol@2 — map a seat back to its user.
+    private static string User(int seat) => new[] { "alice", "bob", "carol" }[seat];
 
     // Force Orleans to collect idle activations, so the next call reactivates
     // from the persisted snapshot rather than the in-RAM field.
@@ -37,7 +40,7 @@ public sealed class PersistenceTests(ClusterFixture fixture) : IClassFixture<Clu
     {
         var g = await Dealt("t_persist");
         int actor = (await g.GetView()).ToAct!.Value;
-        await g.Apply(Action(actor, ActionType.Call, "p1"));
+        await g.Apply(Action(User(actor), ActionType.Call, "p1"));
         var before = await g.GetView();
 
         await DeactivateIdleGrains();
@@ -60,14 +63,14 @@ public sealed class PersistenceTests(ClusterFixture fixture) : IClassFixture<Clu
     {
         var g = await Dealt("t_persist_idem");
         int actor = (await g.GetView()).ToAct!.Value;
-        await g.Apply(Action(actor, ActionType.Call, "dup1"));
+        await g.Apply(Action(User(actor), ActionType.Call, "dup1"));
         var afterFirst = await g.GetView();
 
         await DeactivateIdleGrains();
 
         // Kafka redelivery after a crash: same action_id, applied to the restored
         // state -> the engine dedupes (AppliedActions persisted) -> no double-apply.
-        var replay = await Grain("t_persist_idem").Apply(Action(actor, ActionType.Call, "dup1"));
+        var replay = await Grain("t_persist_idem").Apply(Action(User(actor), ActionType.Call, "dup1"));
         Assert.True(replay.Ok);
         Assert.Equal(afterFirst.ToAct, replay.View!.ToAct);
         Assert.Equal(afterFirst.Pot, replay.View.Pot);

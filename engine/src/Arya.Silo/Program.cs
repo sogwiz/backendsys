@@ -1,4 +1,6 @@
 using System.Data.Common;
+using Arya.Streaming;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using StackExchange.Redis;
 
@@ -48,6 +50,18 @@ builder.UseOrleans(silo =>
         silo.AddMemoryGrainStorage("tableStore");
     }
 });
+
+if (infra)
+{
+    // Kafka command consumer (U6) — only in infra mode (dev has no broker).
+    builder.Services.AddSingleton(new CommandConsumerOptions
+    {
+        BootstrapServers = Environment.GetEnvironmentVariable("KAFKA_BROKERS") ?? "127.0.0.1:9092",
+        Topic = Environment.GetEnvironmentVariable("KAFKA_COMMANDS_TOPIC") ?? "table.commands",
+        GroupId = Environment.GetEnvironmentVariable("KAFKA_GROUP_ID") ?? "arya-engine",
+    });
+    builder.Services.AddHostedService<CommandConsumer>();
+}
 
 using var host = builder.Build();
 await host.RunAsync();

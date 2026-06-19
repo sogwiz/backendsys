@@ -4,15 +4,18 @@ namespace Arya.Grains.Abstractions;
 
 /// <summary>
 /// A player command as it crosses the grain boundary (produced by the edge,
-/// consumed from Kafka in U6). <see cref="Type"/> reuses the domain
-/// <see cref="ActionType"/>; <see cref="Amount"/> is the target total for
-/// Bet/Raise. <see cref="ActionId"/> is the idempotency key (KTD-7).
+/// consumed from Kafka in U6). The actor is identified by the **authenticated
+/// <see cref="UserId"/>**, never a client-supplied seat — the grain resolves the
+/// seat from its own seating, so a client cannot act for another seat.
+/// <see cref="Type"/> reuses the domain <see cref="ActionType"/>;
+/// <see cref="Amount"/> is the target total for Bet/Raise; <see cref="ActionId"/>
+/// is the idempotency key (KTD-7).
 /// </summary>
 [GenerateSerializer]
 public sealed record ActionCommand
 {
     [Id(0)]
-    public required int Seat { get; init; }
+    public required string UserId { get; init; }
 
     [Id(1)]
     public required ActionType Type { get; init; }
@@ -22,9 +25,6 @@ public sealed record ActionCommand
 
     [Id(3)]
     public string? ActionId { get; init; }
-
-    [Id(4)]
-    public string? UserId { get; init; }
 }
 
 /// <summary>Result of a mutating grain call: ok/error plus the resulting public view.</summary>
